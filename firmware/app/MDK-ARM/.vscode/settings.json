@@ -1,0 +1,9 @@
+{
+    "files.associations": {
+        "memory": "c",
+        "agile_modbus_rtu.h": "c",
+        "motor_ctrl.h": "c",
+        "motor_limit.h": "c",
+        "command_parser.h": "c"
+    }
+}

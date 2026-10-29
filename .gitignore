@@ -1,0 +1,17 @@
+# Keil generated files; release artifacts remain visible
+*.uvguix.*
+*.o
+*.d
+*.crf
+*.axf
+*.lnp
+*.lst
+*.map
+*.build_log.htm
+firmware/app/MDK-ARM/SCF/
+firmware/app/MDK-ARM/518PTEST/
+firmware/app/MDK-ARM/SSF/
+*.log
+
+# Historical source archive (kept locally)
+/releases/archives/scf.zip
