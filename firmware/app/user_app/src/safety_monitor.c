@@ -4,8 +4,7 @@
  *
  * 功能：
  * - 518P 通信心跳监控：每秒轮询 518P 温度，超过 SAFETY_518P_OFFLINE_TIMEOUT_SEC 秒无响应则掉线
- * - 风速监控：每 10s 检测一次，风速计掉线 10s 触发 WIND_SENSOR_OFFLINE 报警；
- *             风扇开启时风速 < 2m/s 触发 WIND_SPEED_LOW 报警
+ * - 正式版未装风速传感器，不创建风速监控任务；USART2用于流量计。
  * - 限位开关监控：每 10ms 检测，触发时紧急停止对应电机；
  *   加热时 BRUSHLESS_MOTOR_LIMIT_UP 未触发立即报警；
  *   UP 和 DOWN 同时触发视为限位开关故障报警
@@ -16,7 +15,6 @@
 #include "sys_params.h"
 #include "flashdb_log.h"
 #include "app_518p.h"
-#include "wind_speed.h"
 #include "bsp_motor.h"
 #include "bsp_limit_switch.h"
 #include "bsp_fan.h"
@@ -38,7 +36,6 @@
 extern bsp_dc_motor_handle_t       dc_motor_handle;
 extern bsp_brushless_motor_handle_t brushless_motor_handle;
 extern bsp_fan_handle_t             fan_handle;
-extern wind_speed_device_t          wind_speed_device;
 
 /* ==================== 静态变量 ==================== */
 
@@ -46,7 +43,7 @@ extern wind_speed_device_t          wind_speed_device;
 static uint32_t s_518p_offline_sec = 0;
 
 /** 风速计掉线计时（秒），每次读取成功后重置 */
-static uint32_t s_wind_offline_sec = 0;
+
 
 /** 518P 监控任务是否已初始化（防止重复初始化） */
 static bool s_518p_monitor_inited = false;
@@ -55,13 +52,13 @@ static bool s_518p_monitor_inited = false;
 static bool s_limit_monitor_inited = false;
 
 /** 风速监控任务是否已初始化 */
-static bool s_wind_monitor_inited = false;
+
 
 /* 故障日志去重标志（避免重复写入同一条故障） */
 static bool s_518p_offline_logged = false;
 static bool s_518p_sensor_err_logged = false;
-static bool s_wind_offline_logged = false;
-static bool s_wind_low_logged = false;
+
+
 
 /* ==================== 报警动作：停加热 + 发 JSON ==================== */
 
@@ -171,11 +168,11 @@ void safety_alarm_reset(void)
 {
     fault_code_t prev_code = sys_get_fault_code();
     s_518p_offline_sec = 0;
-    s_wind_offline_sec = 0;
+
     s_518p_offline_logged = false;
     s_518p_sensor_err_logged = false;
-    s_wind_offline_logged = false;
-    s_wind_low_logged = false;
+
+
     g_sys.p518p.status   = SYS_518P_STATUS_NORMAL;
     g_sys.p518p.offline_sec = 0;
     g_sys.wind.offline_sec   = 0;
@@ -326,11 +323,11 @@ void safety_limit_monitor_task(void const *argument)
             if (brushless_dir == MOTOR_DIR_UP && g_sys.p518p.limit_up_triggered) {
                 bsp_brushless_motor_emergency_stop();
                 send_limit_blocked_json("bldcm", "up",
-                    "Brushless motor up blocked by limit switch (PE2)!");
+                    "Brushless motor up blocked by limit switch (PE15)!");
             } else if (brushless_dir == MOTOR_DIR_DOWN && bldcm_down_triggered) {
                 bsp_brushless_motor_emergency_stop();
                 send_limit_blocked_json("bldcm", "down",
-                    "Brushless motor down blocked by limit switch (PE3)!");
+                    "Brushless motor down blocked by limit switch (PE14)!");
             }
         }
 
@@ -338,66 +335,9 @@ void safety_limit_monitor_task(void const *argument)
     }
 }
 
-/* ==================== 风速监控任务 ==================== */
+/* Wind monitoring removed: no wind sensor in production schematic. */
 
-void safety_wind_monitor_task(void const *argument)
-{
-    (void)argument;
 
-    if (s_wind_monitor_inited) {
-        vTaskDelete(NULL);
-        return;
-    }
-    s_wind_monitor_inited = true;
-
-    for (;;)
-    {
-        /* 每 10 秒检测一次 */
-        osDelay(pdMS_TO_TICKS(SAFETY_WIND_MONITOR_INTERVAL_SEC * 1000));
-
-        /* 读取风速 */
-        float speed = wind_speed_device.func_get_wind_speed(&wind_speed_device);
-        g_sys.wind.speed = speed;
-
-        if (speed >= 0) {
-            /* 风速计通信正常，重置掉线计时 */
-            if (!g_sys.wind.is_online) {
-                run_log_info(EVT_WIND_ONLINE, "Wind speed sensor recovered");
-            }
-            s_wind_offline_sec = 0;
-            g_sys.wind.is_online = true;
-            g_sys.wind.offline_sec = 0;
-
-            /* 检查风扇是否开启（通过 PWM 运行状态判断） */
-            fan_status_t fan_status;
-            if (bsp_fan_get_status(&fan_handle, &fan_status) == FAN_OK &&
-                    fan_status.is_running && !sys_is_alarm_active()) {
-                /* 风扇开启时，风速低于阈值则报警 */
-                if (speed < SAFETY_WIND_SPEED_LOW_THRESHOLD) {
-                    alarm_stop_heater();
-                    alarm_send_json(FAULT_CODE_WIND_SPEED_LOW,
-                        "Wind speed too low during heating, heater stopped");
-                }
-            }
-        } else {
-            /* 风速读取失败，累加掉线计时 */
-            s_wind_offline_sec++;
-            g_sys.wind.is_online = false;
-            g_sys.wind.offline_sec = s_wind_offline_sec;
-
-            if (s_wind_offline_sec >= SAFETY_WIND_SENSOR_OFFLINE_TIMEOUT_SEC) {
-                if (!sys_is_alarm_active()) {
-                    alarm_stop_heater();
-                    alarm_send_json(FAULT_CODE_WIND_SENSOR_OFFLINE,
-                        "Wind sensor offline timeout, heater stopped");
-                }
-            } else if (s_wind_offline_sec == 1) {
-                /* 首次检测到风速计通信异常（仅记录一次） */
-                run_log_warn(EVT_WIND_OFFLINE, "Wind speed sensor communication lost");
-            }
-        }
-    }
-}
 
 /* ==================== 模块初始化 ==================== */
 
@@ -420,7 +360,7 @@ void safety_monitor_init(void)
     osThreadDef(ctrl518pMonitor, safety_518p_monitor_task, osPriorityRealtime, 0, 1024);
     osThreadCreate(osThread(ctrl518pMonitor), NULL);
 
-    /* 风速监控任务 */
-    osThreadDef(windMonitor, safety_wind_monitor_task, osPriorityRealtime, 0, 1024);
-    osThreadCreate(osThread(windMonitor), NULL);
+    /* Production V1 has no wind-speed sensor. */
+
+
 }

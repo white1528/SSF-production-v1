@@ -84,7 +84,9 @@ fan_result_t bsp_fan_start(bsp_fan_handle_t *handle)
         return FAN_ERR_NOT_INITIALIZED;
     }
 
-    HAL_TIM_PWM_Start(handle->htim, handle->channel);
+    /* PB1 is TIM1_CH3N on the production board. */
+    if (HAL_TIMEx_PWMN_Start(handle->htim, handle->channel) != HAL_OK)
+        return FAN_ERR_PWM_CONFIG;
 
     /* Restore previous speed setting after starting PWM */
     if (handle->current_speed > 0)
@@ -108,7 +110,8 @@ fan_result_t bsp_fan_stop(bsp_fan_handle_t *handle)
         return FAN_ERR_NOT_INITIALIZED;
     }
 
-    HAL_TIM_PWM_Stop(handle->htim, handle->channel);
+    if (HAL_TIMEx_PWMN_Stop(handle->htim, handle->channel) != HAL_OK)
+        return FAN_ERR_PWM_CONFIG;
 
     /* Set duty cycle to 0 when stopped */
     __HAL_TIM_SET_COMPARE(handle->htim, handle->channel, 0);

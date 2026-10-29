@@ -2,7 +2,7 @@
  * @file bsp_motor.c
  * @brief Motor driver BSP (Board Support Package) layer implementation
  * @note DC Motor: PD3=Forward, PD4=Backward
- *       Brushless Motor: PD5=Power, PD6=Direction
+ *       Brushless Motor: PB11=Power, PB10=Direction
  */
 
 #include "bsp_motor.h"
@@ -15,9 +15,9 @@
 #define DC_MOTOR_GPIO_PORT     GPIOD
 
 /* Brushless Motor GPIO pins */
-#define BRUSHLESS_POWER_PIN    GPIO_PIN_5   /* PD5 */
-#define BRUSHLESS_DIR_PIN      GPIO_PIN_6   /* PD6 */
-#define BRUSHLESS_GPIO_PORT    GPIOD
+#define BRUSHLESS_POWER_PIN    GPIO_PIN_11  /* PB11 */
+#define BRUSHLESS_DIR_PIN      GPIO_PIN_10  /* PB10 */
+#define BRUSHLESS_GPIO_PORT    GPIOB
 
 /* ==================== DC Motor Functions ==================== */
 

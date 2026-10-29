@@ -8,14 +8,14 @@
 
 /* GPIO pins for solenoid valves */
 static const uint16_t solenoid_pins[SOLENOID_MAX] = {
-    GPIO_PIN_0,   /* SOLENOID_VALVE_1 -> PC0 */
-    GPIO_PIN_1    /* SOLENOID_VALVE_2 -> PC1 */
+    GPIO_PIN_12,  /* SOLENOID_VALVE_1 -> PD12 */
+    GPIO_PIN_14   /* SOLENOID_VALVE_2 -> PD14 */
 };
 
 /* GPIO ports for solenoid valves */
 static GPIO_TypeDef* solenoid_ports[SOLENOID_MAX] = {
-    GPIOC,        /* SOLENOID_VALVE_1 */
-    GPIOC         /* SOLENOID_VALVE_2 */
+    GPIOD,        /* SOLENOID_VALVE_1 */
+    GPIOD         /* SOLENOID_VALVE_2 */
 };
 
 /* Current states */

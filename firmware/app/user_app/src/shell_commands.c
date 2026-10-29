@@ -5,7 +5,6 @@
  */
 
 #include "shell.h"
-#include "wind_speed.h"
 #include "app_518p.h"
 #include "safety_monitor.h"
 #include "sys_params.h"
@@ -80,61 +79,7 @@ static int cmd_sysinfo(int argc, char *argv[])
  * @param argv 参数数组
  * @return 命令执行结果
  */
-static int cmd_wind_speed(int argc, char *argv[])
-{
-    Shell *shell = shellGetCurrent();
-    float wind_speed = 0;
 
-    if (argc < 2)
-    {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "info", "wind");
-        cJSON_AddStringToObject(root, "error", "missing command");
-        cJSON_AddStringToObject(root, "Usage", "wind <read|status>");
-
-        char json_buf[256];
-        memset(json_buf, 0, sizeof(json_buf));
-        cJSON_PrintPreallocated(root, json_buf, sizeof(json_buf), 0);
-        shellPrint(shell, "%s\r\n", json_buf);
-        cJSON_Delete(root);
-        return -1;
-    }
-
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "info", "wind");
-    cJSON_AddStringToObject(root, "cmd", argv[1]);
-
-    if (strcmp(argv[1], "read") == 0)
-    {
-        wind_speed = wind_speed_device.func_get_wind_speed(&wind_speed_device);
-        if (wind_speed < 0)
-        {
-            cJSON_AddStringToObject(root, "speed", "error");
-        }
-        else
-        {
-            char speed_str[16];
-            snprintf(speed_str, sizeof(speed_str), "%.1fm/s", wind_speed);
-            cJSON_AddStringToObject(root, "speed", speed_str);
-        }
-    }
-    else if (strcmp(argv[1], "status") == 0)
-    {
-        cJSON_AddStringToObject(root, "status", "ok");
-    }
-    else
-    {
-        cJSON_AddStringToObject(root, "error", "unknown command");
-    }
-
-    char json_buf[256];
-    memset(json_buf, 0, sizeof(json_buf));
-    cJSON_PrintPreallocated(root, json_buf, sizeof(json_buf), 0);
-    shellPrint(shell, "%s\r\n", json_buf);
-    cJSON_Delete(root);
-
-    return 0;
-}
 
 
 /**
@@ -809,7 +754,7 @@ static int cmd_brushless(int argc, char *argv[])
     {
         if (!bsp_brushless_motor_check_limit(MOTOR_DIR_UP))
         {
-            cJSON_AddStringToObject(root, "message", "Brushless motor up blocked by limit switch (PE2)!");
+            cJSON_AddStringToObject(root, "message", "Brushless motor up blocked by limit switch (PE15)!");
         }
         else
         {
@@ -828,7 +773,7 @@ static int cmd_brushless(int argc, char *argv[])
     {
         if (!bsp_brushless_motor_check_limit(MOTOR_DIR_DOWN))
         {
-            cJSON_AddStringToObject(root, "message", "Brushless motor down blocked by limit switch (PE3)!");
+            cJSON_AddStringToObject(root, "message", "Brushless motor down blocked by limit switch (PE14)!");
         }
         else
         {
@@ -1630,9 +1575,7 @@ SHELL_EXPORT_CMD(
     sysinfo, cmd_sysinfo, Show system information);
 
 // 传感器命令
-SHELL_EXPORT_CMD(
-    SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN) | SHELL_CMD_DISABLE_RETURN,
-    wind, cmd_wind_speed, Wind speed sensor control);
+
 
 
 // MAX31855温度传感器命令

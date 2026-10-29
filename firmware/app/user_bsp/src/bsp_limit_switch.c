@@ -2,7 +2,7 @@
  * @file bsp_limit_switch.c
  * @brief Limit switch BSP (Board Support Package) layer implementation
  * @note DC Motor Limit: PB8 (Off), PB9 (On)
- *       Brushless Motor Limit: PE2 (Up), PE3 (Down)
+ *       Brushless Motor Limit: PE15 (Up), PE14 (Down)
  */
 
 #include "bsp_limit_switch.h"
@@ -80,9 +80,9 @@ const char* bsp_limit_switch_get_pin_name(limit_switch_id_t id)
         case DC_MOTOR_LIMIT_ON:
             return "PB9";
         case BRUSHLESS_MOTOR_LIMIT_UP:
-            return "PE2";
+            return "PE15";
         case BRUSHLESS_MOTOR_LIMIT_DOWN:
-            return "PE3";
+            return "PE14";
         default:
             return "Unknown";
     }

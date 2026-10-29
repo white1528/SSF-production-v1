@@ -6,8 +6,8 @@
 #include "bsp_vacuum_pump.h"
 #include "main.h"
 
-#define VACUUM_PUMP_PORT GPIOC
-#define VACUUM_PUMP_PIN  GPIO_PIN_7
+#define VACUUM_PUMP_PORT GPIOD
+#define VACUUM_PUMP_PIN  GPIO_PIN_15
 
 static bool vacuum_pump_state = false;
 

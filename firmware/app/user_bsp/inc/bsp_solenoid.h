@@ -1,8 +1,8 @@
 /**
  * @file bsp_solenoid.h
  * @brief Solenoid valve driver BSP layer
- * @note PC0 -> Solenoid Valve 1
- *       PC1 -> Solenoid Valve 2
+ * @note PD12 -> Solenoid Valve 1
+ *       PD14 -> Solenoid Valve 2
  */
 
 #ifndef BSP_SOLENOID_H

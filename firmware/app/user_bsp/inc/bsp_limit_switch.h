@@ -2,7 +2,7 @@
  * @file bsp_limit_switch.h
  * @brief Limit switch BSP (Board Support Package) layer
  * @note DC Motor Limit: PB8 (Up), PB9 (Down)
- *       Brushless Motor Limit: PE2 (Up), PE3 (Down)
+ *       Brushless Motor Limit: PE15 (Up), PE14 (Down)
  */
 
 #ifndef BSP_LIMIT_SWITCH_H
@@ -23,9 +23,9 @@
 
 /* Brushless Motor Limit Switch Pins */
 #define BRUSHLESS_MOTOR_LIMIT_UP_PORT     GPIOE
-#define BRUSHLESS_MOTOR_LIMIT_UP_PIN      GPIO_PIN_3   /* PE3 */
+#define BRUSHLESS_MOTOR_LIMIT_UP_PIN      GPIO_PIN_15  /* PE15 */
 #define BRUSHLESS_MOTOR_LIMIT_DOWN_PORT   GPIOE
-#define BRUSHLESS_MOTOR_LIMIT_DOWN_PIN    GPIO_PIN_2   /* PE2 */
+#define BRUSHLESS_MOTOR_LIMIT_DOWN_PIN    GPIO_PIN_14  /* PE14 */
 
 /* Limit switch state */
 typedef enum

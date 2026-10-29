@@ -1,7 +1,7 @@
 /**
  * @file bsp_vacuum_pump.h
  * @brief Vacuum pump driver BSP layer
- * @note PC7 -> Vacuum Pump
+ * @note PD15 -> Vacuum Pump
  */
 
 #ifndef BSP_VACUUM_PUMP_H

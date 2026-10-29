@@ -102,6 +102,5 @@ void safety_limit_monitor_task(void const *argument);
  *        - 风速计掉线超过 10 秒，触发 WIND_SENSOR_OFFLINE 报警
  *        - 风扇开启时风速 < 2m/s，触发 WIND_SPEED_LOW 报警
  */
-void safety_wind_monitor_task(void const *argument);
 
 #endif /* SAFETY_MONITOR_H */

@@ -2,7 +2,7 @@
  * @file bsp_motor.h
  * @brief Motor driver BSP (Board Support Package) layer
  * @note DC Motor: PD3=Forward, PD4=Backward
- *       Brushless Motor: PD5=Power, PD6=Direction
+ *       Brushless Motor: PB11=Power, PB10=Direction
  */
 
 #ifndef BSP_MOTOR_H
