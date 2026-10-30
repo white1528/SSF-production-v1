@@ -44,9 +44,8 @@ limit_switch_state_t bsp_limit_switch_read(limit_switch_id_t id)
             return LIMIT_SWITCH_NOT_TRIGGERED;
     }
 
-    /* Assume GPIO_PIN_RESET means triggered (active high) */
-    /* Adjust this logic based on your hardware configuration */
-    return (pin_state == GPIO_PIN_SET) ? LIMIT_SWITCH_TRIGGERED : LIMIT_SWITCH_NOT_TRIGGERED;
+    /* All production V1 limit switches are active low. */
+    return (pin_state == GPIO_PIN_RESET) ? LIMIT_SWITCH_TRIGGERED : LIMIT_SWITCH_NOT_TRIGGERED;
 }
 
 /**
