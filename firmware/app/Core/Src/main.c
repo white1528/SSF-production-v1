@@ -123,6 +123,8 @@ int main(void)
     /* MCU Configuration--------------------------------------------------------*/
 
     /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+    /* Boot jumps with PRIMASK set; SystemInit has relocated VTOR. */
+    __enable_irq();
     HAL_Init();
 
     /* USER CODE BEGIN Init */

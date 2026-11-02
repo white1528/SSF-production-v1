@@ -1,3 +1,4 @@
+extern volatile unsigned int ssf_upgrade_busy;
 /**
  * @file pipe_temp_ctrl.c
  * @brief Pipe temperature PID control module implementation
@@ -103,6 +104,7 @@ void pipe_temp_ctrl_set_pid(float kp, float ki, float kd)
 
 void pipe_temp_ctrl_start(void)
 {
+    if (ssf_upgrade_busy) return;
     if (s_state != PIPE_CTRL_IDLE) return;
 
     /* Snapshot current temperature as ramp baseline */
@@ -179,7 +181,7 @@ void pipe_temp_ctrl_task(void const *argument)
     for (;;) {
         osDelay(PIPE_PID_SAMPLE_MS);
 
-        if (s_state != PIPE_CTRL_HEATING) continue;
+        if (ssf_upgrade_busy || s_state != PIPE_CTRL_HEATING) continue;
 
         /* Read real-time temperature */
         max31855_temperature_t temp;
@@ -203,7 +205,9 @@ void pipe_temp_ctrl_task(void const *argument)
         /* Run PID */
         if (pid_need_compute(&s_pid)) {
             pid_compute(&s_pid);
-            apply_heater();
+            taskENTER_CRITICAL();
+            if (!ssf_upgrade_busy) apply_heater();
+            taskEXIT_CRITICAL();
         }
     }
 }

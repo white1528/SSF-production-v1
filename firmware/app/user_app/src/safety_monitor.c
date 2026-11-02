@@ -1,3 +1,4 @@
+extern volatile unsigned int ssf_upgrade_busy;
 /**
  * @file safety_monitor.c
  * @brief 安全监控模块实现
@@ -212,6 +213,7 @@ void safety_518p_monitor_task(void const *argument)
         uint8_t ctrl = 0;
 
         /* 尝试读取 518P 温度 */
+        if (ssf_upgrade_busy) { osDelay(100); continue; }
         app_518p_result_t ret = app_518p_cmd_read_temp(&pv, &sv, &ctrl);
 
         g_sys.p518p.pv = pv;

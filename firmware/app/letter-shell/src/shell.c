@@ -1,3 +1,5 @@
+#include "FreeRTOS.h"
+#include "task.h"
 /**
  * @file shell.c
  * @author Letter (NevermindZZT@gmail.com)
@@ -1327,9 +1329,19 @@ SHELL_EXPORT_CMD(
  *
  * @return unsigned int 命令返回值
  */
+extern volatile unsigned int ssf_upgrade_busy;
+extern volatile unsigned int ssf_commands_active;
 unsigned int shellRunCommand(Shell *shell, ShellCommand *command)
 {
     int returnValue = 0;
+    taskENTER_CRITICAL();
+    if (ssf_upgrade_busy) {
+        taskEXIT_CRITICAL();
+        shellWriteString(shell, "upgrade locked; reset required\r\n");
+        return (unsigned int)-1;
+    }
+    ssf_commands_active++;
+    taskEXIT_CRITICAL();
     shell->status.isActive = 1;
 
     if (command->attr.attrs.type == SHELL_TYPE_CMD_MAIN)
@@ -1366,6 +1378,9 @@ unsigned int shellRunCommand(Shell *shell, ShellCommand *command)
     }
 
     shell->status.isActive = 0;
+    taskENTER_CRITICAL();
+    ssf_commands_active--;
+    taskEXIT_CRITICAL();
 
     return returnValue;
 }

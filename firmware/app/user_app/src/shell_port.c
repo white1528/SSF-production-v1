@@ -31,6 +31,7 @@ typedef struct {
     SemaphoreHandle_t mutex;
     UART_HandleTypeDef *uart_handle;
     const char *name;
+    uint8_t rx_byte;
 } shell_resources_t;
 
 /* 两个Shell实例 */
@@ -61,11 +62,8 @@ static void debug_shell_rx_callback(UART_HandleTypeDef *huart)
     if (huart == g_debug_shell.uart_handle)
     {
         BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-        static uint8_t rx_byte;
-
-        rx_byte = (uint8_t)(huart->Instance->DR & (uint8_t)0xFF);
-        xQueueSendFromISR(g_debug_shell.rx_queue, &rx_byte, &xHigherPriorityTaskWoken);
-        HAL_UART_Receive_IT(g_debug_shell.uart_handle, &rx_byte, 1);
+        xQueueSendFromISR(g_debug_shell.rx_queue, &g_debug_shell.rx_byte, &xHigherPriorityTaskWoken);
+        HAL_UART_Receive_IT(g_debug_shell.uart_handle, &g_debug_shell.rx_byte, 1);
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
@@ -121,11 +119,8 @@ static void linux_shell_rx_callback(UART_HandleTypeDef *huart)
     if (huart == g_linux_shell.uart_handle)
     {
         BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-        static uint8_t rx_byte;
-
-        rx_byte = (uint8_t)(huart->Instance->DR & (uint8_t)0xFF);
-        xQueueSendFromISR(g_linux_shell.rx_queue, &rx_byte, &xHigherPriorityTaskWoken);
-        HAL_UART_Receive_IT(g_linux_shell.uart_handle, &rx_byte, 1);
+        xQueueSendFromISR(g_linux_shell.rx_queue, &g_linux_shell.rx_byte, &xHigherPriorityTaskWoken);
+        HAL_UART_Receive_IT(g_linux_shell.uart_handle, &g_linux_shell.rx_byte, 1);
         portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     }
 }
@@ -217,8 +212,7 @@ static int debug_shell_init(void)
     }
 
     /* 启动接收 */
-    uint8_t dummy_byte = 0;
-    if (HAL_UART_Receive_IT(g_debug_shell.uart_handle, &dummy_byte, 1) != HAL_OK)
+    if (HAL_UART_Receive_IT(g_debug_shell.uart_handle, &g_debug_shell.rx_byte, 1) != HAL_OK)
     {
         HAL_UART_UnRegisterCallback(g_debug_shell.uart_handle, HAL_UART_RX_COMPLETE_CB_ID);
         vSemaphoreDelete(g_debug_shell.mutex);
@@ -284,8 +278,7 @@ static int linux_shell_init(void)
     }
 
     /* 启动接收 */
-    uint8_t dummy_byte = 0;
-    if (HAL_UART_Receive_IT(g_linux_shell.uart_handle, &dummy_byte, 1) != HAL_OK)
+    if (HAL_UART_Receive_IT(g_linux_shell.uart_handle, &g_linux_shell.rx_byte, 1) != HAL_OK)
     {
         HAL_UART_UnRegisterCallback(g_linux_shell.uart_handle, HAL_UART_RX_COMPLETE_CB_ID);
         vSemaphoreDelete(g_linux_shell.mutex);
@@ -368,4 +361,13 @@ int debug_shell_send(const char *data)
         return 0;
     }
     return -1;
+}
+
+/* Upgrade uses the caller's transport, never an argument-selected UART. */
+unsigned int ssf_shell_uart(void)
+{
+    Shell *current = shellGetCurrent();
+    if (current == &g_linux_shell.shell) return 4;
+    if (current == &g_debug_shell.shell) return 5;
+    return 0;
 }

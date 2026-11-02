@@ -1,0 +1,127 @@
+diff --git a/src/qboot.c b/src/qboot.c
+index 168eed6..ccbbd64 100644
+--- a/src/qboot.c
++++ b/src/qboot.c
+@@ -1173,6 +1173,63 @@ static bool qbt_release_from_part(const char *part_name, bool check_sign)
+     return(true);
+ }
+ 
++
++/* Single owner for both upgrade transports. Commands are ASCII upgrade\n. */
++static void ssf_receive(unsigned int channel)
++{
++    extern void ymodem_ota(rt_uint8_t argc, char **argv);
++    char *args[] = {"ymodem_ota", "-p", "download", "-t", RT_NULL};
++    args[4] = (channel == 4) ? "uart4" : "uart5";
++    /* Transfer failures stay here: never resume an application mid-upgrade. */
++    for (;;) {
++        ymodem_ota(5, args);
++        rt_thread_mdelay(1000);
++    }
++}
++
++static bool ssf_upgrade_window(rt_uint32_t timeout_ms)
++{
++    rt_device_t dev[2];
++    struct serial_configure config = RT_SERIAL_CONFIG_DEFAULT;
++    const char *names[2] = {"uart4", "uart5"};
++    const char trigger[] = "upgrade";
++    rt_uint8_t matched[2] = {0, 0};
++    rt_tick_t start = rt_tick_get();
++    unsigned int requested = 0;
++    __HAL_RCC_PWR_CLK_ENABLE();
++    __HAL_RCC_BKP_CLK_ENABLE();
++    HAL_PWR_EnableBkUpAccess();
++    if (BKP->DR1 == 0x5346 && (BKP->DR2 == 4 || BKP->DR2 == 5)) requested = BKP->DR2;
++    BKP->DR1 = 0;
++    BKP->DR2 = 0;
++    /* Normal boots accept upgrades only after APP has confirmed safe stop. */
++    if (timeout_ms && !requested) return false;
++    for (int i=0; i<2; i++) {
++        dev[i] = rt_device_find(names[i]);
++        if (!dev[i]) { rt_kprintf("Missing upgrade UART\n"); for (;;) rt_thread_mdelay(1000); }
++        rt_device_control(dev[i], RT_DEVICE_CTRL_CONFIG, &config);
++        if (rt_device_open(dev[i], RT_DEVICE_OFLAG_RDWR | RT_DEVICE_FLAG_INT_RX) != RT_EOK) {
++            rt_kprintf("Cannot open upgrade UART\n"); for (;;) rt_thread_mdelay(1000);
++        }
++    }
++    while (!requested) {
++        for (int i=0; i<2 && !requested; i++) {
++            char ch;
++            while (rt_device_read(dev[i], 0, &ch, 1) == 1) {
++                if (ch == '\r') continue;
++                if (ch == '\n' && matched[i] == sizeof(trigger)-1) { requested = i+4; break; }
++                if (matched[i] < sizeof(trigger)-1 && ch == trigger[matched[i]]) matched[i]++;
++                else matched[i] = 0;
++            }
++        }
++        if (timeout_ms && (rt_tick_get()-start) >= rt_tick_from_millisecond(timeout_ms)) break;
++        rt_thread_mdelay(1);
++    }
++    for (int i=0; i<2; i++) rt_device_close(dev[i]);
++    if (requested) ssf_receive(requested);
++    return false;
++}
++
+ static void qbt_thread_entry(void *params)
+ {
+     #define QBOOT_REBOOT_DELAY_MS       5000
+@@ -1182,6 +1239,31 @@ static void qbt_thread_entry(void *params)
+     qbt_close_sys_shell();
+     #endif
+     
++    __HAL_RCC_PWR_CLK_ENABLE(); __HAL_RCC_BKP_CLK_ENABLE(); HAL_PWR_EnableBkUpAccess();
++    /* Outputs stay inactive throughout boot and failed transfer recovery. */
++    __HAL_RCC_GPIOB_CLK_ENABLE(); __HAL_RCC_GPIOC_CLK_ENABLE(); __HAL_RCC_GPIOD_CLK_ENABLE();
++    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1 | GPIO_PIN_10 | GPIO_PIN_11, GPIO_PIN_RESET);
++    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_RESET);
++    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_14 | GPIO_PIN_15, GPIO_PIN_RESET);
++    {
++        GPIO_InitTypeDef pins = {0};
++        pins.Mode = GPIO_MODE_OUTPUT_PP; pins.Speed = GPIO_SPEED_FREQ_LOW;
++        pins.Pin = GPIO_PIN_1 | GPIO_PIN_10 | GPIO_PIN_11; HAL_GPIO_Init(GPIOB, &pins);
++        pins.Pin = GPIO_PIN_8; HAL_GPIO_Init(GPIOC, &pins);
++        pins.Pin = GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_14 | GPIO_PIN_15;
++        HAL_GPIO_Init(GPIOD, &pins);
++    }
++    if (BKP->DR3 == 1) {
++        GPIO_InitTypeDef pins = {0};
++        __HAL_RCC_GPIOE_CLK_ENABLE();
++        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_7, GPIO_PIN_RESET);
++        HAL_GPIO_WritePin(GPIOD, GPIO_PIN_5 | GPIO_PIN_6, GPIO_PIN_RESET);
++        HAL_GPIO_WritePin(GPIOE, GPIO_PIN_9, GPIO_PIN_RESET);
++        pins.Mode = GPIO_MODE_OUTPUT_PP; pins.Speed = GPIO_SPEED_FREQ_LOW;
++        pins.Pin = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_7; HAL_GPIO_Init(GPIOC, &pins);
++        pins.Pin = GPIO_PIN_5 | GPIO_PIN_6; HAL_GPIO_Init(GPIOD, &pins);
++        pins.Pin = GPIO_PIN_9; HAL_GPIO_Init(GPIOE, &pins);
++    }
+     qbt_show_msg();
+     
+     #ifdef QBOOT_USING_STATUS_LED
+@@ -1193,7 +1275,7 @@ static void qbt_thread_entry(void *params)
+         LOG_E("Qboot initialize fal fail.");
+         
+         #ifdef QBOOT_USING_SHELL
+-        if (qbt_startup_shell(false))
++        if (ssf_upgrade_window(0))
+         {
+             return;
+         }
+@@ -1215,7 +1297,7 @@ static void qbt_thread_entry(void *params)
+     #endif
+ 
+     #ifdef QBOOT_USING_SHELL
+-    if (qbt_startup_shell(true))
++    if (ssf_upgrade_window(5000))
+     {
+         return;
+     }
+@@ -1237,7 +1319,7 @@ static void qbt_thread_entry(void *params)
+     }
+ 
+     #ifdef QBOOT_USING_SHELL
+-    if (qbt_startup_shell(false))
++    if (ssf_upgrade_window(0))
+     {
+         return;
+     }

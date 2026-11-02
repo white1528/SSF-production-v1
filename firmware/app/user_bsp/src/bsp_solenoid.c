@@ -1,3 +1,4 @@
+extern volatile unsigned int ssf_upgrade_busy;
 /**
  * @file bsp_solenoid.c
  * @brief Solenoid valve driver BSP layer implementation
@@ -32,6 +33,7 @@ void bsp_solenoid_init(void)
 
 void bsp_solenoid_on(solenoid_valve_t valve)
 {
+    if (ssf_upgrade_busy) return;
     if (valve < SOLENOID_MAX)
     {
         HAL_GPIO_WritePin(solenoid_ports[valve], solenoid_pins[valve], GPIO_PIN_SET);

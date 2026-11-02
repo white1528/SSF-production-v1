@@ -1,3 +1,6 @@
+#include "FreeRTOS.h"
+#include "task.h"
+#include "bsp_heater.h"
 /**
  * @file shell_commands.c
  * @brief 用户自定义shell命令
@@ -72,15 +75,6 @@ static int cmd_sysinfo(int argc, char *argv[])
 
     return 0;
 }
-
-/**
- * @brief 风速传感器控制命令
- * @param argc 参数数量
- * @param argv 参数数组
- * @return 命令执行结果
- */
-
-
 
 /**
  * @brief LED控制命令示例
@@ -1656,3 +1650,68 @@ SHELL_EXPORT_CMD(
     SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN) | SHELL_CMD_DISABLE_RETURN,
     fault_log, cmd_fault_log, Query fault log [start_ts] [end_ts]);
 
+
+/* A failed preparation stays locked off until an explicit reset. */
+volatile unsigned int ssf_upgrade_busy = 0;
+volatile unsigned int ssf_commands_active = 0;
+extern unsigned int ssf_shell_uart(void);
+extern bsp_heater_handle_t heater_handle;
+
+static int ssf_stop_local_outputs(void)
+{
+    int failed = 0;
+    pipe_temp_ctrl_stop();
+    if (bsp_dc_motor_stop(&dc_motor_handle) != MOTOR_OK) failed = 1;
+    if (bsp_brushless_motor_stop(&brushless_motor_handle) != MOTOR_OK) failed = 1;
+    if (bsp_fan_stop(&fan_handle) != FAN_OK) failed = 1;
+    {
+        GPIO_InitTypeDef off = {0};
+        off.Mode = GPIO_MODE_OUTPUT_PP; off.Speed = GPIO_SPEED_FREQ_LOW;
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET);
+        off.Pin = GPIO_PIN_1; HAL_GPIO_Init(GPIOB, &off);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_RESET);
+        off.Pin = GPIO_PIN_8; HAL_GPIO_Init(GPIOC, &off);
+    }
+    bsp_vacuum_pump_off();
+    for (int i = 0; i < SOLENOID_MAX; ++i) bsp_solenoid_off((solenoid_valve_t)i);
+    return failed;
+}
+
+static int cmd_upgrade(int argc, char **argv)
+{
+    Shell *shell = shellGetCurrent();
+    unsigned int channel = ssf_shell_uart();
+    TickType_t start;
+    int failed = 0;
+    (void)argc; (void)argv;
+    if (channel != 4 && channel != 5) return -1;
+    taskENTER_CRITICAL();
+    if (ssf_upgrade_busy) { taskEXIT_CRITICAL(); return -1; }
+    ssf_upgrade_busy = 1;
+    taskEXIT_CRITICAL();
+    failed |= ssf_stop_local_outputs(); /* Stop local outputs immediately. */
+    start = xTaskGetTickCount();
+    /* Drain commands accepted before the lock; prohibit further commands. */
+    while (ssf_commands_active > 1 &&
+           (xTaskGetTickCount() - start) < pdMS_TO_TICKS(5000)) vTaskDelay(1);
+    if (ssf_commands_active > 1) failed = 1;
+    failed |= ssf_stop_local_outputs();
+    if (app_518p_cmd_stop() != APP_518P_OK) failed = 1;
+    if (failed) {
+        shellPrint(shell, "{\"info\":\"upgrade\",\"status\":\"rejected\",\"reason\":\"stop_failed\"}\r\n");
+        return -1; /* No boot marker and no reset on any stop failure. */
+    }
+    __HAL_RCC_PWR_CLK_ENABLE();
+    __HAL_RCC_BKP_CLK_ENABLE();
+    HAL_PWR_EnableBkUpAccess();
+    BKP->DR3 = 2; /* Hardware variant retained for boot safe outputs. */
+    BKP->DR2 = channel;
+    BKP->DR1 = 0x5346;
+    __DSB();
+    shellPrint(shell, "{\"info\":\"upgrade\",\"status\":\"ready\"}\r\n");
+    vTaskDelay(pdMS_TO_TICKS(200));
+    NVIC_SystemReset();
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 upgrade, cmd_upgrade, Stop outputs and enter YMODEM bootloader);

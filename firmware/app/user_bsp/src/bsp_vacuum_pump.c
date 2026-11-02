@@ -1,3 +1,4 @@
+extern volatile unsigned int ssf_upgrade_busy;
 /**
  * @file bsp_vacuum_pump.c
  * @brief Vacuum pump driver BSP layer implementation
@@ -19,6 +20,7 @@ void bsp_vacuum_pump_init(void)
 
 void bsp_vacuum_pump_on(void)
 {
+    if (ssf_upgrade_busy) return;
     HAL_GPIO_WritePin(VACUUM_PUMP_PORT, VACUUM_PUMP_PIN, GPIO_PIN_SET);
     vacuum_pump_state = true;
 }
