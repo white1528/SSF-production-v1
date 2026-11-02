@@ -1,5 +1,7 @@
-# Boot 依赖恢复
+# Boot 依赖
 
-源码归档位于 dependencies/，各归档对应 patches/packages-lock.json 的提交。解压到 project/packages/ 下对应名称的空目录；在 qboot-latest 目录执行 `git apply ../../../patches/qboot-latest.patch`（或使用支持 git diff 格式的补丁工具）。不要对这个版本执行 pkgs --update，否则可能覆盖补丁。
+三个软件包源码已直接纳入 project/packages，可直接打开 Keil 工程编译。各包来源和原始提交记录在 patches/packages-lock.json；qboot 的 SSF 改动已经包含在源码中，同时保留补丁与原始归档用于追溯。
 
-归档来自对应源码的 Git HEAD；qboot 的 SSF 改动单独保存在补丁中。Boot和两版APP尚未完成实板升级验证。
+不要直接执行 pkgs --update：软件包现在是本仓库中的普通目录，包管理器可能报 Git 错误或更新为不兼容版本。升级前先核对版本及本地改动。
+
+Boot 和两版 APP 尚未完成实板升级验证。
