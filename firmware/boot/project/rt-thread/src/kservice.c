@@ -1430,6 +1430,22 @@ RTM_EXPORT(rt_hw_console_output);
  *
  * @param str is the string output to the console.
  */
+/* Mirror console output to UART4; never write text to an active YMODEM port. */
+volatile unsigned int ssf_ymodem_uart = 0;
+#ifdef RT_USING_DEVICE
+static rt_device_t ssf_log_uart4;
+static void ssf_mirror_log(const char *str, rt_size_t length)
+{
+    if (!ssf_log_uart4) {
+        rt_device_t dev = rt_device_find("uart4");
+        if (dev && rt_device_open(dev, RT_DEVICE_OFLAG_RDWR | RT_DEVICE_FLAG_INT_RX) == RT_EOK)
+            ssf_log_uart4 = dev;
+    }
+    if (ssf_log_uart4 && ssf_ymodem_uart != 4)
+        rt_device_write(ssf_log_uart4, 0, str, length);
+}
+#endif
+
 void rt_kputs(const char *str)
 {
     if (!str)
@@ -1444,7 +1460,8 @@ void rt_kputs(const char *str)
     }
     else
     {
-        rt_device_write(_console_device, 0, str, rt_strlen(str));
+        if (ssf_ymodem_uart != 5) rt_device_write(_console_device, 0, str, rt_strlen(str));
+        ssf_mirror_log(str, rt_strlen(str));
     }
 #else
     rt_hw_console_output(str);
@@ -1483,7 +1500,8 @@ rt_weak int rt_kprintf(const char *fmt, ...)
     }
     else
     {
-        rt_device_write(_console_device, 0, rt_log_buf, length);
+        if (ssf_ymodem_uart != 5) rt_device_write(_console_device, 0, rt_log_buf, length);
+        ssf_mirror_log(rt_log_buf, length);
     }
 #else
     rt_hw_console_output(rt_log_buf);

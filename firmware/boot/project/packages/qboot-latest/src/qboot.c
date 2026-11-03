@@ -1182,7 +1182,10 @@ static void ssf_receive(unsigned int channel)
     args[4] = (channel == 4) ? "uart4" : "uart5";
     /* Transfer failures stay here: never resume an application mid-upgrade. */
     for (;;) {
+        extern volatile unsigned int ssf_ymodem_uart;
+        ssf_ymodem_uart = channel;
         ymodem_ota(5, args);
+        ssf_ymodem_uart = 0;
         rt_thread_mdelay(1000);
     }
 }
