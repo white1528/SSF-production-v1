@@ -20,6 +20,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "stm32f1xx_it.h"
+#include "bsp_motor.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
@@ -268,3 +269,11 @@ void UART5_IRQHandler(void)
 /* USER CODE BEGIN 1 */
 
 /* USER CODE END 1 */
+
+void EXTI15_10_IRQHandler(void) {
+    uint32_t pending=__HAL_GPIO_EXTI_GET_IT(GPIO_PIN_11 | GPIO_PIN_13);
+    if(pending) {
+        __HAL_GPIO_EXTI_CLEAR_IT(pending);
+        bsp_lift_encoder_irq();
+    }
+}

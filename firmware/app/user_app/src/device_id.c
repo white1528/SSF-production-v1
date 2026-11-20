@@ -119,7 +119,7 @@ void device_id_generate_sn(const uint8_t uid[12], char *sn)
     }
 
     /* 复制前缀 */
-    const char *prefix = "SCF-";
+    const char *prefix = "SSF-";
     strcpy(sn, prefix);
 
     /* 获取8位短ID并追加 */

@@ -554,12 +554,83 @@ bldcm status
 {
     "info": "bldcm",
     "cmd": "status",
+    "speed_valid": true,
+    "speed_mm_s": 20,
+    "encoder_counts": 200,
+    "encoder_edges": 200,
+    "invalid_transitions": 0,
+    "edges_per_second": 200,
+    "counts_per_rev": 100,
+    "min_edges_per_second": 0,
+    "timeout_ms": 60000,
+    "encoder_sign": 1,
+    "feedback_fault": 0,
+    "position_valid": true,
+    "height_mm": 20,
     "Power": "ON",
     "State": "Running",
     "Direction": "Up",
     "status": "ok"
 }
 ```
+
+**反馈字段说明：**
+
+| 字段 | 类型 | 描述 |
+|------|------|------|
+| speed_mm_s | number / null | 升降速度大小，单位 mm/s，非负数；无法提供有效速度时为 `null` |
+| speed_valid | boolean | 速度是否有效，需已标定每圈计数、完成有效测速窗口且数据未过期 |
+| encoder_counts | number | 相对位置基准的带符号编码器计数，上升计数增加需现场确认相序及符号 |
+| encoder_edges | number | 累计有效编码器边沿数 |
+| invalid_transitions | number | 累计非法编码器跨态次数 |
+| edges_per_second | number | 最近测速窗口内的有效边沿率，取整数，单位边沿/秒 |
+| counts_per_rev | number | 输出轴每圈的四倍频计数；`0` 表示未标定 |
+| min_edges_per_second | number | 低速报警阈值，单位边沿/秒，`0` 表示未启用 |
+| timeout_ms | number | 本次连续运行的超时阈值，单位 ms |
+| encoder_sign | number | 编码器方向符号，`1` 或 `-1` |
+| feedback_fault | number | `0` 无故障；`1` 无反馈；`2` 持续低速；`3` 运行超时 |
+| position_valid | boolean | 位置是否有效，需已建立位置基准且已标定每圈计数 |
+| height_mm | number / null | 相对下限位零点的高度估算，单位 mm；位置无效时为 `null` |
+
+#### 查询升降速度
+
+```bash
+bldcm speed
+```
+
+**成功响应（数值为示例）：**
+
+```json
+{
+    "info": "bldcm",
+    "cmd": "speed",
+    "speed_valid": true,
+    "speed_mm_s": 20,
+    "status": "ok"
+}
+```
+
+**速度无效时的响应：**
+
+```json
+{
+    "info": "bldcm",
+    "cmd": "speed",
+    "speed_valid": false,
+    "speed_mm_s": null,
+    "status": "ok"
+}
+```
+
+**注意事项：**
+
+- `bldcm status` 查询完整反馈，`bldcm speed` 仅查询速度；两者返回相同定义的速度字段。响应通过发起查询的串口返回，不主动周期广播，可每秒轮询。
+- 测速约每 1 秒更新一次，查询返回最近完成的统计窗口平均速度。测速窗口按实际经过时间计算，不是瞬时速度；停机后的首个窗口可能包含停机前运动。
+- 按输出轴每转炉膛移动 **10 mm** 换算：`speed_mm_s = 窗口有效边沿数 × 10000 / 窗口毫秒数 / counts_per_rev`。正反向均返回速度大小。
+- 每圈计数未标定、启动或修改标定后尚无完整窗口、窗口有非法跨态，或最新结果距今超过 2 秒时，`speed_valid=false`，`speed_mm_s=null`。
+- 有效窗口内没有边沿时返回 `speed_mm_s=0`，该值本身不能证明电机正常；运行故障通过 `feedback_fault` 及第 17 节主动事件判断。
+- 速度换算需要用已有 `bldcm config CPR MIN_EDGES TIMEOUT_MS SIGN` 配置实际输出轴每圈计数 CPR，不能用示例中的 100 直接作为实际参数；配置仅保存在 RAM，重启后需重新下发。
+- 测速无需回零。完整状态示例假设 CPR 为 100，已经建立位置基准，当前统计窗口为 1 秒、计入 200 个有效边沿，数值仅用于说明协议。
 
 ---
 
@@ -1125,6 +1196,58 @@ tempctrl status
 - 该 JSON 格式与 shell 命令被限位阻挡时的响应格式完全相同
 - 该事件为正常的限位保护动作，不影响报警状态（`alarm_active`）
 - 若在加热状态下触发限位，会额外触发加热连锁报警（参见第 15 节故障码）
+
+---
+
+## 17. 升降电机反馈故障停机事件主动上报
+
+> 当升降电机运行过程中检测到无编码器反馈、持续低速或运行超时时，会先停止电机并锁存故障，再主动向 Linux 通信串口（UART4）和调试串口（UART5）各发送一次 JSON 报文。
+
+**JSON 报文格式（每条报文以 `letter:/$` 结尾）：**
+
+无编码器反馈：
+
+```json
+{"info":"bldcm","cmd":"fault","message":"Lift stopped: no encoder feedback"}letter:/$
+```
+
+持续低速：
+
+```json
+{"info":"bldcm","cmd":"fault","message":"Lift stopped: encoder speed below threshold"}letter:/$
+```
+
+运行超时：
+
+```json
+{"info":"bldcm","cmd":"fault","message":"Lift stopped: travel timeout"}letter:/$
+```
+
+**字段说明：**
+
+| 字段 | 类型 | 描述 |
+|------|------|------|
+| info | string | 电机标识，固定为 `"bldcm"` |
+| cmd | string | 事件类型，固定为 `"fault"`，表示升降电机故障停机 |
+| message | string | 故障原因（英文），用于区分无反馈、持续低速和运行超时 |
+
+**触发条件：**
+
+| message | 触发条件 |
+|---------|----------|
+| Lift stopped: no encoder feedback | 启动后约 1.5 秒首次检查，若从启动至此没有有效编码器边沿则触发；此后每约 1 秒检查，统计窗口内没有有效边沿则触发 |
+| Lift stopped: encoder speed below threshold | 跳过首次启动统计窗口后，连续两个约 1 秒窗口的有效边沿率低于配置阈值；任一窗口恢复正常则清零连续低速次数。阈值默认 0，表示未启用，需带载实测后配置 |
+| Lift stopped: travel timeout | 本次连续运行达到配置时限且仍在运行，默认 60000 ms（60 秒）；同向重复启动命令不会重置计时，停止后再次启动重新计时 |
+
+**注意事项：**
+
+- 该报文为主动事件通知，不需要上位机发送查询命令；同一次故障只主动上报一次。
+- 停机动作先于串口通知执行。故障锁存后拒绝新的上升、下降命令，停止命令仍可使用。
+- 可通过 `bldcm status` 查询 `feedback_fault`：`0` 无故障，`1` 无反馈，`2` 持续低速，`3` 运行超时。主动报文本身不包含该数值字段。
+- 排查故障后，在电机停止状态下执行 `bldcm clear` 清除故障；清除不会自动启动电机，需重新发送升降命令。
+- 无反馈可能由电机未转、驱动异常或编码器接线异常等原因造成，不能仅凭该报文认定机械堵转。
+- 此事件锁存的是升降电机反馈故障，不设置系统 `alarm_active`，也不通过此路径写入 FlashDB 故障日志或停止加热。
+- 正常上下限位停车继续按第 16 节上报；低速阈值及运行超时时限需经实机验证。
 
 ---
 

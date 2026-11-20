@@ -20,8 +20,10 @@ for line in gpio.splitlines():
             roles[key] = mode
 for key in ['A0','A1','A4','A8','B0','B3','B4','B5','B6','B10','B11','B12','C9','D3','D4','D9','D11','D12','D14','D15']:
     assert roles[key] == 'GPIO_MODE_OUTPUT_PP', (key, roles.get(key))
-for key in ['B7','B8','B9','E9','E11','E12','E13','E14','E15']:
+for key in ['B7','B8','B9','E9','E12','E14','E15']:
     assert roles[key] == 'GPIO_MODE_INPUT', (key, roles.get(key))
+for key in ['E11','E13']:
+    assert roles[key] == 'GPIO_MODE_IT_RISING_FALLING'
 assert not set(['C0','C1','C7','D5','D6','E2','E3','B1']) & roles.keys()
 assert 'MX_USART3_UART_Init();' not in s
 assert 'wind_speed_driver_init();' not in s

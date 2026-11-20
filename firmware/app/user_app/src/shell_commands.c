@@ -62,8 +62,8 @@ static int cmd_sysinfo(int argc, char *argv[])
     }
 
     cJSON_AddStringToObject(root, "info", "sysinfo");
-    cJSON_AddStringToObject(root, "Software_Version", "SCFV1.2.0");
-    cJSON_AddStringToObject(root, "Hardware_Version", "SCF1000-ZK01-V1.1");
+    cJSON_AddStringToObject(root, "Software_Version", "SCFV1.6.0");
+    cJSON_AddStringToObject(root, "Hardware_Version", "SCF1000-ZK01-V1.6");
     cJSON_AddStringToObject(root, "Serial_Number", sn);
 
     char json_buf[256];
@@ -721,6 +721,14 @@ static int cmd_fan(int argc, char *argv[])
  * @param argv 参数数组
  * @return 命令执行结果
  */
+/* Shared speed representation for status and the dedicated read command. */
+static void lift_add_speed_json(cJSON *root, const bsp_lift_status_t *fb)
+{
+    cJSON_AddBoolToObject(root, "speed_valid", fb->speed_valid);
+    if (fb->speed_valid) cJSON_AddNumberToObject(root, "speed_mm_s", fb->speed_mm_s);
+    else cJSON_AddNullToObject(root, "speed_mm_s");
+}
+
 static int cmd_brushless(int argc, char *argv[])
 {
     Shell *shell = shellGetCurrent();
@@ -730,9 +738,9 @@ static int cmd_brushless(int argc, char *argv[])
         cJSON *root = cJSON_CreateObject();
         cJSON_AddStringToObject(root, "info", "bldcm");
         cJSON_AddStringToObject(root, "error", "missing command");
-        cJSON_AddStringToObject(root, "Usage", "bldcm <up|down|stop|status>");
+        cJSON_AddStringToObject(root, "Usage", "bldcm <up|down|stop|status|speed|clear|config CPR MIN_EDGES TIMEOUT_MS SIGN>");
 
-        char json_buf[256];
+        char json_buf[768];
         memset(json_buf, 0, sizeof(json_buf));
         cJSON_PrintPreallocated(root, json_buf, sizeof(json_buf), 0);
         shellPrint(shell, "%s\r\n", json_buf);
@@ -794,6 +802,29 @@ static int cmd_brushless(int argc, char *argv[])
             cJSON_AddStringToObject(root, "error", "Failed to stop brushless motor");
         }
     }
+    else if (strcmp(argv[1], "clear") == 0) {
+        cJSON_AddStringToObject(root,"status",bsp_lift_clear_fault()?"ok":"rejected");
+    }
+    else if (strcmp(argv[1], "config") == 0) {
+        unsigned long values[3]={0}; int sign=0; bool valid=(argc==6);
+        if(valid) {
+            for(int i=0;i<3;i++) {
+                char *end; const char *arg=argv[i+2];
+                values[i]=strtoul(arg,&end,10);
+                if(!*arg || *end || *arg=='-' || values[i]>1000000) valid=false;
+            }
+            if(strcmp(argv[5],"1")==0) sign=1;
+            else if(strcmp(argv[5],"-1")==0) sign=-1;
+            else valid=false;
+        }
+        cJSON_AddStringToObject(root,"status",valid && bsp_lift_configure(values[0],values[1],values[2],sign)?"ok":"rejected");
+    }
+    else if (strcmp(argv[1], "speed") == 0)
+    {
+        bsp_lift_status_t fb; bsp_lift_get_status(&fb);
+        lift_add_speed_json(root, &fb);
+        cJSON_AddStringToObject(root, "status", "ok");
+    }
     else if (strcmp(argv[1], "status") == 0)
     {
         motor_state_t state;
@@ -803,6 +834,20 @@ static int cmd_brushless(int argc, char *argv[])
         motor_result_t result = bsp_brushless_motor_get_status(&brushless_motor_handle, &state, &direction, &power);
         if (result == MOTOR_OK)
         {
+            bsp_lift_status_t fb; bsp_lift_get_status(&fb);
+            lift_add_speed_json(root, &fb);
+            cJSON_AddNumberToObject(root,"encoder_counts",fb.counts);
+            cJSON_AddNumberToObject(root,"encoder_edges",fb.edges);
+            cJSON_AddNumberToObject(root,"invalid_transitions",fb.invalid_transitions);
+            cJSON_AddNumberToObject(root,"edges_per_second",fb.edges_per_second);
+            cJSON_AddNumberToObject(root,"counts_per_rev",fb.counts_per_rev);
+            cJSON_AddNumberToObject(root,"min_edges_per_second",fb.min_edges);
+            cJSON_AddNumberToObject(root,"timeout_ms",fb.timeout_ms);
+            cJSON_AddNumberToObject(root,"encoder_sign",fb.direction_sign);
+            cJSON_AddNumberToObject(root,"feedback_fault",fb.fault);
+            cJSON_AddBoolToObject(root,"position_valid",fb.homed && fb.counts_per_rev);
+            if(fb.homed && fb.counts_per_rev) cJSON_AddNumberToObject(root,"height_mm",(double)fb.counts*10.0/fb.counts_per_rev);
+            else cJSON_AddNullToObject(root,"height_mm");
             cJSON_AddStringToObject(root, "Power", power ? "ON" : "OFF");
             cJSON_AddStringToObject(root, "State", state == MOTOR_STATE_RUNNING ? "Running" : "Stopped");
             cJSON_AddStringToObject(root, "Direction",
@@ -819,7 +864,7 @@ static int cmd_brushless(int argc, char *argv[])
         cJSON_AddStringToObject(root, "error", "unknown command");
     }
 
-    char json_buf[256];
+    char json_buf[768];
     memset(json_buf, 0, sizeof(json_buf));
     cJSON_PrintPreallocated(root, json_buf, sizeof(json_buf), 0);
     shellPrint(shell, "%s\r\n", json_buf);
@@ -1559,7 +1604,68 @@ static int cmd_fault_log(int argc, char *argv[])
 }
 
 
+/* A failed preparation stays locked off until an explicit reset. */
+volatile unsigned int ssf_upgrade_busy = 0;
+volatile unsigned int ssf_commands_active = 0;
+extern unsigned int ssf_shell_uart(void);
+extern bsp_heater_handle_t heater_handle;
 
+static int ssf_stop_local_outputs(void)
+{
+    int failed = 0;
+    pipe_temp_ctrl_stop();
+    if (bsp_dc_motor_stop(&dc_motor_handle) != MOTOR_OK) failed = 1;
+    if (bsp_brushless_motor_stop(&brushless_motor_handle) != MOTOR_OK) failed = 1;
+    if (bsp_fan_stop(&fan_handle) != FAN_OK) failed = 1;
+    {
+        GPIO_InitTypeDef off = {0};
+        off.Mode = GPIO_MODE_OUTPUT_PP; off.Speed = GPIO_SPEED_FREQ_LOW;
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET);
+        off.Pin = GPIO_PIN_1; HAL_GPIO_Init(GPIOB, &off);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_RESET);
+        off.Pin = GPIO_PIN_8; HAL_GPIO_Init(GPIOC, &off);
+    }
+    bsp_vacuum_pump_off();
+    for (int i = 0; i < SOLENOID_MAX; ++i) bsp_solenoid_off((solenoid_valve_t)i);
+    return failed;
+}
+
+static int cmd_upgrade(int argc, char **argv)
+{
+    Shell *shell = shellGetCurrent();
+    unsigned int channel = ssf_shell_uart();
+    TickType_t start;
+    int failed = 0;
+    (void)argc; (void)argv;
+    if (channel != 4 && channel != 5) return -1;
+    taskENTER_CRITICAL();
+    if (ssf_upgrade_busy) { taskEXIT_CRITICAL(); return -1; }
+    ssf_upgrade_busy = 1;
+    taskEXIT_CRITICAL();
+    failed |= ssf_stop_local_outputs(); /* Stop local outputs immediately. */
+    start = xTaskGetTickCount();
+    /* Drain commands accepted before the lock; prohibit further commands. */
+    while (ssf_commands_active > 1 &&
+           (xTaskGetTickCount() - start) < pdMS_TO_TICKS(5000)) vTaskDelay(1);
+    if (ssf_commands_active > 1) failed = 1;
+    failed |= ssf_stop_local_outputs();
+    if (app_518p_cmd_stop() != APP_518P_OK) failed = 1;
+    if (failed) {
+        shellPrint(shell, "{\"info\":\"upgrade\",\"status\":\"rejected\",\"reason\":\"stop_failed\"}\r\n");
+        return -1; /* No boot marker and no reset on any stop failure. */
+    }
+    __HAL_RCC_PWR_CLK_ENABLE();
+    __HAL_RCC_BKP_CLK_ENABLE();
+    HAL_PWR_EnableBkUpAccess();
+    BKP->DR3 = 2; /* Hardware variant retained for boot safe outputs. */
+    BKP->DR2 = channel;
+    BKP->DR1 = 0x5346;
+    __DSB();
+    shellPrint(shell, "{\"info\":\"upgrade\",\"status\":\"ready\"}\r\n");
+    vTaskDelay(pdMS_TO_TICKS(200));
+    NVIC_SystemReset();
+    return 0;
+}
 
 
 /* ==================== 命令导出 ==================== */
@@ -1567,9 +1673,6 @@ static int cmd_fault_log(int argc, char *argv[])
 SHELL_EXPORT_CMD(
     SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN) | SHELL_CMD_DISABLE_RETURN,
     sysinfo, cmd_sysinfo, Show system information);
-
-// 传感器命令
-
 
 
 // MAX31855温度传感器命令
@@ -1651,67 +1754,6 @@ SHELL_EXPORT_CMD(
     fault_log, cmd_fault_log, Query fault log [start_ts] [end_ts]);
 
 
-/* A failed preparation stays locked off until an explicit reset. */
-volatile unsigned int ssf_upgrade_busy = 0;
-volatile unsigned int ssf_commands_active = 0;
-extern unsigned int ssf_shell_uart(void);
-extern bsp_heater_handle_t heater_handle;
 
-static int ssf_stop_local_outputs(void)
-{
-    int failed = 0;
-    pipe_temp_ctrl_stop();
-    if (bsp_dc_motor_stop(&dc_motor_handle) != MOTOR_OK) failed = 1;
-    if (bsp_brushless_motor_stop(&brushless_motor_handle) != MOTOR_OK) failed = 1;
-    if (bsp_fan_stop(&fan_handle) != FAN_OK) failed = 1;
-    {
-        GPIO_InitTypeDef off = {0};
-        off.Mode = GPIO_MODE_OUTPUT_PP; off.Speed = GPIO_SPEED_FREQ_LOW;
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET);
-        off.Pin = GPIO_PIN_1; HAL_GPIO_Init(GPIOB, &off);
-        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_RESET);
-        off.Pin = GPIO_PIN_8; HAL_GPIO_Init(GPIOC, &off);
-    }
-    bsp_vacuum_pump_off();
-    for (int i = 0; i < SOLENOID_MAX; ++i) bsp_solenoid_off((solenoid_valve_t)i);
-    return failed;
-}
-
-static int cmd_upgrade(int argc, char **argv)
-{
-    Shell *shell = shellGetCurrent();
-    unsigned int channel = ssf_shell_uart();
-    TickType_t start;
-    int failed = 0;
-    (void)argc; (void)argv;
-    if (channel != 4 && channel != 5) return -1;
-    taskENTER_CRITICAL();
-    if (ssf_upgrade_busy) { taskEXIT_CRITICAL(); return -1; }
-    ssf_upgrade_busy = 1;
-    taskEXIT_CRITICAL();
-    failed |= ssf_stop_local_outputs(); /* Stop local outputs immediately. */
-    start = xTaskGetTickCount();
-    /* Drain commands accepted before the lock; prohibit further commands. */
-    while (ssf_commands_active > 1 &&
-           (xTaskGetTickCount() - start) < pdMS_TO_TICKS(5000)) vTaskDelay(1);
-    if (ssf_commands_active > 1) failed = 1;
-    failed |= ssf_stop_local_outputs();
-    if (app_518p_cmd_stop() != APP_518P_OK) failed = 1;
-    if (failed) {
-        shellPrint(shell, "{\"info\":\"upgrade\",\"status\":\"rejected\",\"reason\":\"stop_failed\"}\r\n");
-        return -1; /* No boot marker and no reset on any stop failure. */
-    }
-    __HAL_RCC_PWR_CLK_ENABLE();
-    __HAL_RCC_BKP_CLK_ENABLE();
-    HAL_PWR_EnableBkUpAccess();
-    BKP->DR3 = 2; /* Hardware variant retained for boot safe outputs. */
-    BKP->DR2 = channel;
-    BKP->DR1 = 0x5346;
-    __DSB();
-    shellPrint(shell, "{\"info\":\"upgrade\",\"status\":\"ready\"}\r\n");
-    vTaskDelay(pdMS_TO_TICKS(200));
-    NVIC_SystemReset();
-    return 0;
-}
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0)|SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  upgrade, cmd_upgrade, Stop outputs and enter YMODEM bootloader);

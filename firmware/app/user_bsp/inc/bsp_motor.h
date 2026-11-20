@@ -42,7 +42,8 @@ typedef enum
 {
     MOTOR_OK = 0,
     MOTOR_ERR_INVALID_PARAM = -1,
-    MOTOR_ERR_NOT_INITIALIZED = -2
+    MOTOR_ERR_NOT_INITIALIZED = -2,
+    MOTOR_ERR_FEEDBACK = -3
 } motor_result_t;
 
 /* DC Motor handle */
@@ -147,4 +148,19 @@ motor_result_t bsp_brushless_motor_get_status(bsp_brushless_motor_handle_t *hand
         motor_dir_t *direction,
         bool *power);
 
+typedef struct {
+    int32_t counts;
+    uint32_t edges, invalid_transitions, edges_per_second, counts_per_rev;
+    uint32_t min_edges, timeout_ms;
+    int direction_sign;
+    uint8_t fault;
+    bool homed;
+    double speed_mm_s; /* Speed magnitude; output travel is 10 mm/revolution. */
+    bool speed_valid;
+} bsp_lift_status_t;
+void bsp_lift_encoder_irq(void);
+unsigned bsp_lift_monitor(bool down_limit, bool up_limit);
+void bsp_lift_get_status(bsp_lift_status_t *status);
+bool bsp_lift_configure(uint32_t counts_per_rev, uint32_t min_edges, uint32_t timeout_ms, int sign);
+bool bsp_lift_clear_fault(void);
 #endif /* BSP_MOTOR_H */

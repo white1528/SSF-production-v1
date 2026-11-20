@@ -6,6 +6,86 @@
  */
 
 #include "bsp_motor.h"
+#include "bsp_limit_switch.h"
+#include "lift_feedback.h"
+
+static volatile uint32_t lift_position, lift_edges, lift_invalid;
+static unsigned lift_ab;
+static uint32_t lift_zero, lift_rate_ms, lift_rate_edges, lift_rate;
+static uint32_t lift_sample_edges, lift_sample_ms, lift_rate_invalid;
+static bool lift_sample_valid;
+static uint32_t lift_cpr, lift_min_edges, lift_timeout=60000;
+static int lift_sign=1;
+static volatile bool lift_homed;
+static uint32_t lift_home_ms;
+static bool lift_home_pending;
+static lift_feedback_t lift_feedback;
+static bsp_brushless_motor_handle_t *lift_motor;
+static unsigned lift_read_ab(void) {
+    uint32_t pins=GPIOE->IDR;
+    return ((pins & GPIO_PIN_13)?2u:0u) | ((pins & GPIO_PIN_11)?1u:0u);
+}
+void bsp_lift_encoder_irq(void) {
+    unsigned next=lift_read_ab();
+    int step=lift_step(lift_ab,next);
+    if((lift_ab ^ next)==3u) { lift_invalid++; lift_homed=false; }
+    if(step) { lift_position+=(uint32_t)(step*lift_sign); lift_edges++; }
+    lift_ab=next;
+}
+static void lift_reset_rate(void) {
+    lift_rate_ms=HAL_GetTick(); lift_rate_edges=lift_edges;
+    lift_rate_invalid=lift_invalid; lift_rate=0; lift_sample_valid=false;
+}
+void bsp_lift_get_status(bsp_lift_status_t *s) {
+    uint32_t mask=__get_PRIMASK(); __disable_irq();
+    s->counts=(int32_t)(lift_position-lift_zero); s->edges=lift_edges;
+    s->invalid_transitions=lift_invalid; s->edges_per_second=lift_rate;
+    s->counts_per_rev=lift_cpr; s->min_edges=lift_min_edges;
+    s->timeout_ms=lift_timeout; s->direction_sign=lift_sign;
+    s->fault=lift_feedback.fault; s->homed=lift_homed;
+    s->speed_valid=lift_cpr && lift_sample_valid && lift_invalid==lift_rate_invalid &&
+                   (uint32_t)(HAL_GetTick()-lift_rate_ms)<=2000;
+    s->speed_mm_s=s->speed_valid ? (double)lift_sample_edges*10000.0/lift_sample_ms/lift_cpr : 0.0;
+    __set_PRIMASK(mask);
+}
+bool bsp_lift_configure(uint32_t cpr,uint32_t minimum,uint32_t timeout,int sign) {
+    uint32_t mask=__get_PRIMASK(); bool ok=false; __disable_irq();
+    if(lift_motor && !lift_motor->power_on && cpr<=1000000 && minimum<=1000000 &&
+       timeout>=5000 && timeout<=300000 && (sign==1 || sign==-1)) {
+        lift_cpr=cpr; lift_min_edges=minimum; lift_timeout=timeout;
+        lift_sign=sign; lift_reset_rate(); lift_homed=false; lift_home_pending=false; ok=true;
+    }
+    __set_PRIMASK(mask); return ok;
+}
+bool bsp_lift_clear_fault(void) {
+    uint32_t mask=__get_PRIMASK(); bool ok=false; __disable_irq();
+    if(lift_motor && !lift_motor->power_on) {
+        lift_feedback.fault=0; lift_reset_rate(); lift_homed=false; lift_home_pending=false; ok=true;
+    }
+    __set_PRIMASK(mask); return ok;
+}
+unsigned bsp_lift_monitor(bool down, bool up) {
+    uint32_t mask=__get_PRIMASK(), now=HAL_GetTick(); unsigned event=0;
+    __disable_irq();
+    if(now-lift_rate_ms>=1000) {
+        lift_sample_edges=lift_edges-lift_rate_edges; lift_sample_ms=now-lift_rate_ms;
+        lift_sample_valid=(lift_invalid==lift_rate_invalid); lift_rate_invalid=lift_invalid;
+        lift_rate=(uint32_t)((uint64_t)lift_sample_edges*1000/lift_sample_ms);
+        lift_rate_edges=lift_edges; lift_rate_ms=now;
+    }
+    if(lift_motor && lift_motor->power_on && !lift_feedback.fault) {
+        event=lift_check(&lift_feedback,now,lift_edges,0,1500,1000,lift_timeout,lift_min_edges);
+        if(event) { bsp_brushless_motor_stop(lift_motor); lift_homed=false; }
+    }
+    /* Reference only when stopped at a stable, unambiguous lower limit. */
+    if(lift_motor && !lift_motor->power_on && down && !up && !lift_feedback.fault) {
+        if(!lift_home_pending) {lift_home_pending=true; lift_home_ms=now;}
+        if(now-lift_home_ms>=100) {lift_zero=lift_position; lift_homed=true;}
+    } else lift_home_pending=false;
+    if(down && up) lift_homed=false;
+    __set_PRIMASK(mask); return event;
+}
+
 
 /* ==================== Private Definitions ==================== */
 
@@ -158,6 +238,9 @@ motor_result_t bsp_brushless_motor_init(bsp_brushless_motor_handle_t *handle)
         return MOTOR_ERR_INVALID_PARAM;
     }
 
+    lift_motor=handle;
+    lift_reset_rate();
+    lift_ab=lift_read_ab();
     /* Initialize handle */
     handle->state = MOTOR_STATE_STOP;
     handle->direction = MOTOR_DIR_UP;
@@ -178,7 +261,7 @@ motor_result_t bsp_brushless_motor_init(bsp_brushless_motor_handle_t *handle)
  * @param direction: Motor direction (UP/DOWN)
  * @return motor_result_t: Operation result
  */
-motor_result_t bsp_brushless_motor_control(bsp_brushless_motor_handle_t *handle, 
+static motor_result_t lift_control_locked(bsp_brushless_motor_handle_t *handle,
                                           bool power, 
                                           motor_dir_t direction)
 {
@@ -187,6 +270,13 @@ motor_result_t bsp_brushless_motor_control(bsp_brushless_motor_handle_t *handle,
         return MOTOR_ERR_NOT_INITIALIZED;
     }
 
+    if(power) {
+        if(direction!=MOTOR_DIR_UP && direction!=MOTOR_DIR_DOWN) return MOTOR_ERR_INVALID_PARAM;
+        if(lift_feedback.fault || !bsp_brushless_motor_check_limit(direction)) return MOTOR_ERR_FEEDBACK;
+        if(handle->power_on && handle->direction!=direction) return MOTOR_ERR_INVALID_PARAM;
+        /* Repeated same-direction commands must not reset protection timers. */
+        if(!handle->power_on) { lift_reset_rate(); lift_start(&lift_feedback,HAL_GetTick(),lift_edges); }
+    }
     /* Update handle */
     handle->power_on = power;
     handle->direction = direction;
@@ -272,4 +362,10 @@ motor_result_t bsp_brushless_motor_get_status(bsp_brushless_motor_handle_t *hand
     }
 
     return MOTOR_OK;
+}
+
+motor_result_t bsp_brushless_motor_control(bsp_brushless_motor_handle_t *handle, bool power, motor_dir_t direction) {
+    uint32_t mask=__get_PRIMASK(); motor_result_t result;
+    __disable_irq(); result=lift_control_locked(handle,power,direction); __set_PRIMASK(mask);
+    return result;
 }

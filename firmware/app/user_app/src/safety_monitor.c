@@ -333,6 +333,13 @@ void safety_limit_monitor_task(void const *argument)
             }
         }
 
+        {
+            unsigned fault=bsp_lift_monitor(bldcm_down_triggered, g_sys.p518p.limit_up_triggered);
+            if(fault) send_limit_blocked_json("bldcm", "fault",
+                fault==1 ? "Lift stopped: no encoder feedback" :
+                fault==2 ? "Lift stopped: encoder speed below threshold" :
+                           "Lift stopped: travel timeout");
+        }
         osDelay(10);
     }
 }
