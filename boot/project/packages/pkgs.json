@@ -1,0 +1,32 @@
+[
+ {
+  "name": "OTA_DOWNLOADER",
+  "path": "/packages/iot/ota_downloader",
+  "ver": "v1.0.0"
+ },
+ {
+  "name": "TINYCRYPT",
+  "path": "/packages/security/tinycrypt",
+  "ver": "latest"
+ },
+ {
+  "name": "QBOOT",
+  "path": "/packages/system/qboot",
+  "ver": "latest"
+ },
+ {
+  "name": "QLED",
+  "path": "/packages/peripherals/quick_led",
+  "ver": "latest"
+ },
+ {
+  "name": "QUICKLZ",
+  "path": "/packages/misc/quicklz",
+  "ver": "v1.0.1"
+ },
+ {
+  "name": "CRCLIB",
+  "path": "/packages/misc/crclib",
+  "ver": "v1.02"
+ }
+]

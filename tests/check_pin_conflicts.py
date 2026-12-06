@@ -1,7 +1,7 @@
 """Check production GPIO modes against schematic roles; standard-library only."""
 from pathlib import Path
 import re
-app = Path(__file__).resolve().parents[1] / 'firmware/app'
+app = Path(__file__).resolve().parents[1] / 'app'
 s = (app / 'Core/Src/main.c').read_text(encoding='utf-8')
 gpio = s.split('static void MX_GPIO_Init(void)\n{')[1].split('/* USER CODE BEGIN MX_GPIO_Init_2 */')[0]
 mode = None

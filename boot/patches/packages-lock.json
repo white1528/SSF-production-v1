@@ -1,0 +1,17 @@
+[
+  {
+    "name": "qboot-latest",
+    "commit": "db7277e8c048165ff41ab29c5575ea313405d8eb",
+    "url": "https://github.com/qiyongzhong0/rt-thread-qboot.git"
+  },
+  {
+    "name": "quick_led-latest",
+    "commit": "12a08d3078fd0ef4d43de0a7834eac5227967223",
+    "url": "https://github.com/qiyongzhong0/rt-thread-qled.git"
+  },
+  {
+    "name": "tinycrypt-latest",
+    "commit": "9fa3b2b2debe23a576dd66e816d0ffcbc46fa9ca",
+    "url": "https://github.com/RT-Thread-packages/tinycrypt.git"
+  }
+]

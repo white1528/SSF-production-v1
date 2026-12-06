@@ -8,10 +8,12 @@
 *.lst
 *.map
 *.build_log.htm
-firmware/app/MDK-ARM/SCF/
-firmware/app/MDK-ARM/518PTEST/
-firmware/app/MDK-ARM/SSF/
+app/MDK-ARM/SCF/
+app/MDK-ARM/518PTEST/
+app/MDK-ARM/SSF/
 *.log
-
-# Historical source archive (kept locally)
-/releases/archives/scf.zip
+/boot/project/Objects/
+/boot/project/Listings/
+/boot/project/rtthread.bin
+/boot/project/rtthread.rbl
+__pycache__/

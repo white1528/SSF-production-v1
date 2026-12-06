@@ -1,7 +1,7 @@
 """Verify compiled boot/app partition boundaries and Cortex-M vector words."""
 from pathlib import Path
 import struct
-root=Path(__file__).resolve().parents[2]
+root=Path(__file__).resolve().parents[1]
 def verify(path,low,high):
     image={};base=0
     for line in path.read_text().splitlines():
@@ -14,6 +14,8 @@ def verify(path,low,high):
     sp,pc=struct.unpack('<II',bytes(image[low+i] for i in range(8)))
     assert 0x20000000<sp<=0x20010000 and pc&1 and low<=(pc&~1)<high
     print(path,hex(min(image)),hex(max(image)),'PASS')
-for version in ['prototype','production-v1']:
-    verify(root/version/'firmware/app/MDK-ARM/SSF/SSF.hex',0x08020000,0x08050000)
-verify(root/'production-v1/firmware/boot/project/Objects/rt-thread.hex',0x08000000,0x08020000)
+verify(root/'app/MDK-ARM/SSF/SSF.hex',0x08020000,0x08050000)
+verify(root/'boot/project/Objects/rt-thread.hex',0x08000000,0x08020000)
+prototype=root.parent/'prototype/firmware/app/MDK-ARM/SSF/SSF.hex'
+if prototype.is_file():
+    verify(prototype,0x08020000,0x08050000)
