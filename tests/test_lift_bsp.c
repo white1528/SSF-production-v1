@@ -41,7 +41,7 @@ int main(void) {
  test_e.IDR=GPIO_PIN_11|GPIO_PIN_13; bsp_lift_encoder_irq();
  bsp_lift_get_status(&s); assert(!s.homed && s.invalid_transitions==1);
  /* Linear speed must use a complete fresh window and calibrated CPR. */
- bsp_lift_get_status(&s); assert(!s.speed_valid);
+ bsp_lift_get_status(&s); assert(s.speed_mm_s<0.0);
  /* Return to AB=0 through valid edges, then establish a new baseline. */
  test_e.IDR=GPIO_PIN_13; bsp_lift_encoder_irq();
  test_e.IDR=0; bsp_lift_encoder_irq();
@@ -51,17 +51,17 @@ int main(void) {
  test_e.IDR=GPIO_PIN_13; bsp_lift_encoder_irq();
  test_e.IDR=0; bsp_lift_encoder_irq();
  tick+=2000; bsp_lift_monitor(false,false);
- bsp_lift_get_status(&s); assert(s.speed_valid && s.speed_mm_s>0.128 && s.speed_mm_s<0.129);
+ bsp_lift_get_status(&s); assert(s.speed_mm_s>0.128 && s.speed_mm_s<0.129);
  tick+=1000; bsp_lift_monitor(false,false);
- bsp_lift_get_status(&s); assert(s.speed_valid && s.speed_mm_s==0.0);
- tick+=2001; bsp_lift_get_status(&s); assert(!s.speed_valid);
+ bsp_lift_get_status(&s); assert(s.speed_mm_s==0.0);
+ tick+=2001; bsp_lift_get_status(&s); assert(s.speed_mm_s<0.0);
  bsp_lift_monitor(false,false);
  test_e.IDR=GPIO_PIN_11|GPIO_PIN_13; bsp_lift_encoder_irq();
- bsp_lift_get_status(&s); assert(!s.speed_valid);
+ bsp_lift_get_status(&s); assert(s.speed_mm_s<0.0);
  assert(bsp_lift_clear_fault());
- bsp_lift_get_status(&s); assert(!s.speed_valid);
+ bsp_lift_get_status(&s); assert(s.speed_mm_s<0.0);
  tick+=1000; bsp_lift_monitor(false,false);
- bsp_lift_get_status(&s); assert(s.speed_valid && s.speed_mm_s==0.0);
+ bsp_lift_get_status(&s); assert(s.speed_mm_s==0.0);
  puts("PASS: actual BSP stop output, fault latch, repeated start, reversal, limits, homing, edges, speed, invalid transitions");
  return 0;
 }

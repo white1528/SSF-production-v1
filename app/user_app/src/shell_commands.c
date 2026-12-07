@@ -724,7 +724,7 @@ static int cmd_fan(int argc, char *argv[])
 /* Shared speed representation for status and the dedicated read command. */
 static void lift_add_speed_json(cJSON *root, const bsp_lift_status_t *fb)
 {
-    if (fb->speed_valid)
+    if (fb->speed_mm_s >= 0.0)
     {
         char speed[32];
         snprintf(speed, sizeof(speed), "%.1f", fb->speed_mm_s);

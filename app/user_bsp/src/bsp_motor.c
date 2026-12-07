@@ -70,9 +70,12 @@ void bsp_lift_get_status(bsp_lift_status_t *s)
     s->direction_sign = lift_sign;
     s->fault = lift_feedback.fault;
     s->homed = lift_homed;
-    s->speed_valid = lift_cpr && lift_sample_valid && lift_invalid == lift_rate_invalid &&
-                     (uint32_t)(HAL_GetTick() - lift_rate_ms) <= 2000;
-    s->speed_mm_s = s->speed_valid ? (double)lift_sample_edges * 10000.0 / lift_sample_ms / lift_cpr : 0.0;
+    s->speed_mm_s = -1.0;
+    if (lift_cpr && lift_sample_valid && lift_invalid == lift_rate_invalid &&
+        (uint32_t)(HAL_GetTick() - lift_rate_ms) <= 2000)
+    {
+        s->speed_mm_s = (double)lift_sample_edges * 10000.0 / lift_sample_ms / lift_cpr;
+    }
     __set_PRIMASK(mask);
 }
 bool bsp_lift_clear_fault(void)

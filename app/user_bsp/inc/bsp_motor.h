@@ -155,8 +155,7 @@ typedef struct {
     int direction_sign;
     uint8_t fault;
     bool homed;
-    double speed_mm_s; /* Speed magnitude; output travel is 10 mm/revolution. */
-    bool speed_valid;
+    double speed_mm_s; /* Nonnegative speed magnitude, or -1.0 if unavailable. */
 } bsp_lift_status_t;
 void bsp_lift_encoder_irq(void);
 unsigned bsp_lift_monitor(bool down_limit, bool up_limit);
