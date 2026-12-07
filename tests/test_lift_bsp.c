@@ -12,6 +12,15 @@ int main(void) {
  assert(bsp_brushless_motor_init(&m)==MOTOR_OK);
  assert(bsp_brushless_motor_start(&m,MOTOR_DIR_UP)==MOTOR_OK);
  tick=1000; assert(bsp_brushless_motor_start(&m,MOTOR_DIR_UP)==MOTOR_OK);
+ limit_ok=false;
+ assert(bsp_brushless_motor_start(&m,MOTOR_DIR_DOWN)==MOTOR_ERR_FEEDBACK);
+ assert(m.direction==MOTOR_DIR_UP);
+ limit_ok=true;
+ assert(bsp_brushless_motor_start(&m,MOTOR_DIR_DOWN)==MOTOR_OK);
+ assert(m.power_on && (test_b.ODR&GPIO_PIN_11) && !(test_b.ODR&GPIO_PIN_10));
+ tick=1100;
+ assert(bsp_brushless_motor_start(&m,MOTOR_DIR_UP)==MOTOR_OK);
+ assert(m.power_on && (test_b.ODR&GPIO_PIN_11) && (test_b.ODR&GPIO_PIN_10));
  tick=1500; assert(bsp_lift_monitor(false,false)==1);
  assert(!m.power_on && !(test_b.ODR&GPIO_PIN_11));
  assert(bsp_lift_monitor(false,false)==0);
@@ -27,7 +36,7 @@ int main(void) {
  bsp_lift_get_status(&s); assert(s.counts==4 && s.edges==4);
  assert(bsp_brushless_motor_start(&m,MOTOR_DIR_UP)==MOTOR_OK);
  assert(!bsp_lift_clear_fault());
- assert(bsp_brushless_motor_start(&m,MOTOR_DIR_DOWN)==MOTOR_ERR_INVALID_PARAM);
+ assert(bsp_brushless_motor_start(&m,MOTOR_DIR_DOWN)==MOTOR_OK);
  bsp_brushless_motor_stop(&m);
  test_e.IDR=GPIO_PIN_11|GPIO_PIN_13; bsp_lift_encoder_irq();
  bsp_lift_get_status(&s); assert(!s.homed && s.invalid_transitions==1);
@@ -53,6 +62,6 @@ int main(void) {
  bsp_lift_get_status(&s); assert(!s.speed_valid);
  tick+=1000; bsp_lift_monitor(false,false);
  bsp_lift_get_status(&s); assert(s.speed_valid && s.speed_mm_s==0.0);
- puts("PASS: actual BSP stop output, fault latch, repeated start, limits, homing, edges, speed, invalid transitions");
+ puts("PASS: actual BSP stop output, fault latch, repeated start, reversal, limits, homing, edges, speed, invalid transitions");
  return 0;
 }

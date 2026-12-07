@@ -346,12 +346,7 @@ static motor_result_t lift_control_locked(bsp_brushless_motor_handle_t *handle,
             return MOTOR_ERR_FEEDBACK;
         }
 
-        if(handle->power_on && handle->direction != direction)
-        {
-            return MOTOR_ERR_INVALID_PARAM;
-        }
-
-        /* Repeated same-direction commands must not reset protection timers. */
+        /* Keep protection timers running while driven, including on reversal. */
         if(!handle->power_on)
         {
             lift_reset_rate();
