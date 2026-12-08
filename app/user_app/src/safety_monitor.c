@@ -74,12 +74,16 @@ static void alarm_send_json(fault_code_t code, const char *message)
     fault_log_write(code, message, false);
 }
 
-static void send_limit_blocked_json(const char *info, const char *cmd, const char *message)
+static void send_lift_fault_json(unsigned fault)
 {
+    const char *message = fault == 1 ? "Lift stopped: no encoder feedback" :
+                          fault == 2 ? "Lift stopped: encoder speed below threshold" :
+                                       "Lift stopped: travel timeout";
     cJSON *root = cJSON_CreateObject();
     if (root != NULL) {
-        cJSON_AddStringToObject(root, "info", info);
-        cJSON_AddStringToObject(root, "cmd", cmd);
+        cJSON_AddStringToObject(root, "info", "bldcm");
+        cJSON_AddStringToObject(root, "cmd", "fault");
+        cJSON_AddNumberToObject(root, "feedback_fault", fault);
         cJSON_AddStringToObject(root, "message", message);
 
         char json_buf[256];
@@ -330,11 +334,8 @@ void safety_limit_monitor_task(void const *argument)
         }
 
         {
-            unsigned fault=bsp_lift_monitor(bldcm_down_triggered, g_sys.p518p.limit_up_triggered);
-            if(fault) send_limit_blocked_json("bldcm", "fault",
-                fault==1 ? "Lift stopped: no encoder feedback" :
-                fault==2 ? "Lift stopped: encoder speed below threshold" :
-                           "Lift stopped: travel timeout");
+            unsigned fault = bsp_lift_monitor(bldcm_down_triggered, g_sys.p518p.limit_up_triggered);
+            if (fault) send_lift_fault_json(fault);
         }
         osDelay(10);
     }

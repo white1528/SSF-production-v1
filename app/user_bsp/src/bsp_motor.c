@@ -16,7 +16,7 @@ static uint32_t lift_sample_edges, lift_sample_ms, lift_rate_invalid;
 static bool lift_sample_valid;
 /* 39:1 reduction, one encoder cycle per motor revolution, four edges per cycle. */
 static const uint32_t lift_cpr = 156;
-static const uint32_t lift_min_edges = 0;
+static const uint32_t lift_min_edges = 31; /* Edges per second, approximately 2 mm/s. */
 static const uint32_t lift_timeout = 60000;
 static const int lift_sign = 1;
 static volatile bool lift_homed;
@@ -115,7 +115,7 @@ unsigned bsp_lift_monitor(bool down, bool up)
 
     if(lift_motor && lift_motor->power_on && !lift_feedback.fault)
     {
-        event = lift_check(&lift_feedback, now, lift_edges, 0, 1500, 1000, lift_timeout, lift_min_edges);
+        event = lift_check(&lift_feedback, now, lift_edges, 1500, 1000, 500, lift_timeout, lift_min_edges);
 
         if(event)
         {

@@ -560,7 +560,7 @@ bldcm status
     "invalid_transitions": 0,
     "edges_per_second": 320,
     "counts_per_rev": 156,
-    "min_edges_per_second": 0,
+    "min_edges_per_second": 31,
     "timeout_ms": 60000,
     "encoder_sign": 1,
     "feedback_fault": 0,
@@ -1207,19 +1207,19 @@ tempctrl status
 无编码器反馈：
 
 ```json
-{"info":"bldcm","cmd":"fault","message":"Lift stopped: no encoder feedback"}letter:/$
+{"info":"bldcm","cmd":"fault","feedback_fault":1,"message":"Lift stopped: no encoder feedback"}letter:/$
 ```
 
 持续低速：
 
 ```json
-{"info":"bldcm","cmd":"fault","message":"Lift stopped: encoder speed below threshold"}letter:/$
+{"info":"bldcm","cmd":"fault","feedback_fault":2,"message":"Lift stopped: encoder speed below threshold"}letter:/$
 ```
 
 运行超时：
 
 ```json
-{"info":"bldcm","cmd":"fault","message":"Lift stopped: travel timeout"}letter:/$
+{"info":"bldcm","cmd":"fault","feedback_fault":3,"message":"Lift stopped: travel timeout"}letter:/$
 ```
 
 **字段说明：**
@@ -1228,21 +1228,29 @@ tempctrl status
 |------|------|------|
 | info | string | 电机标识，固定为 `"bldcm"` |
 | cmd | string | 事件类型，固定为 `"fault"`，表示升降电机故障停机 |
-| message | string | 故障原因（英文），用于区分无反馈、持续低速和运行超时 |
+| feedback_fault | number | `1` 无反馈，`2` 持续低速，`3` 运行超时 |
+| message | string | 英文故障描述 |
+
+上位机按 `feedback_fault` 显示以下文案：
+
+| 故障码 | 显示文案 |
+|--------|----------|
+| 1 | 设备异常，炉膛升降电机无编码反馈 |
+| 2 | 设备异常，炉膛升降电机持续低速，已停机 |
 
 **触发条件：**
 
 | message | 触发条件 |
 |---------|----------|
 | Lift stopped: no encoder feedback | 启动后约 1.5 秒首次检查，若从启动至此没有有效编码器边沿则触发；此后每约 1 秒检查，统计窗口内没有有效边沿则触发 |
-| Lift stopped: encoder speed below threshold | 跳过首次启动统计窗口后，连续两个约 1 秒窗口的有效边沿率低于配置阈值；任一窗口恢复正常则清零连续低速次数。阈值默认 0，表示未启用，需带载实测后配置 |
+| Lift stopped: encoder speed below threshold | 约 1.5 秒启动宽限期结束后，连续两个约 500 ms 窗口的有效边沿率均低于 31 边沿/秒（约 2 mm/s），且两个窗口合计至少有一个有效边沿时触发。首两个窗口均满足时，约在启动后 2.5 秒触发 |
 | Lift stopped: travel timeout | 本次连续运行达到配置时限且仍在运行，默认 60000 ms（60 秒）。重复启动和直接换向均沿用本次计时，停止后再次启动重新计时 |
 
 **注意事项：**
 
 - 该报文为主动事件通知，不需要上位机发送查询命令；同一次故障只主动上报一次。
 - 停机动作先于串口通知执行。故障锁存后拒绝新的上升、下降命令，停止命令仍可使用。
-- 可通过 `bldcm status` 查询 `feedback_fault`：`0` 无故障，`1` 无反馈，`2` 持续低速，`3` 运行超时。主动报文本身不包含该数值字段。
+- 可通过 `bldcm status` 查询同一 `feedback_fault` 字段，`0` 表示无故障。
 - 排查故障后，在电机停止状态下执行 `bldcm clear` 清除故障；清除不会自动启动电机，需重新发送升降命令。
 - 无反馈可能由电机未转、驱动异常或编码器接线异常等原因造成，不能仅凭该报文认定机械堵转。
 - 此事件锁存的是升降电机反馈故障，不设置系统 `alarm_active`，也不通过此路径写入 FlashDB 故障日志或停止加热。
