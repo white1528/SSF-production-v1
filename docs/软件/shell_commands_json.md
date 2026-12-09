@@ -1072,12 +1072,15 @@ tempctrl status
 | `sensor_type_mismatch` | 类型不一致，拒绝本次启动并上报故障码 `10`。响应中的 `expected` 和 `actual` 为整数，分别表示期望值和 518P 回读值。 |
 | `sensor_type_read_failed` | 518P 类型读取失败或版本未知，拒绝本次启动。 |
 | `sensor_type_storage_unavailable` | Flash 配置存储不可用，拒绝本次启动。 |
+| `sensor_type_stop_pending` | 运行中发现传感器类型不符，518P 尚未确认停热，拒绝本次启动。 |
 
 例如，下位机期望 S 型（`1`），518P 当前为 K 型（`0`）时，升温命令响应如下。
 
 ```json
 {"info":"518p","cmd":"set","subcmd":"temp","error":"sensor_type_mismatch","expected":1,"actual":0}
 ```
+
+下位机接到升温或自整定启动成功的应答后，每 60 秒复核一次传感器类型。确认 518P 已停止运行后结束本次巡检。回读失败记入运行日志。本次巡检发现类型不一致时，下位机立即请求停热并上报故障码 `10`。停热未确认时，监控任务继续重试，并拒绝新的升温和自整定命令。
 
 #### 重置参数
 
@@ -1135,7 +1138,7 @@ tempctrl status
 | LIMIT_SWITCH_BLDC_UP | Upper limit triggered during heating, heater stopped |
 | LIMIT_SWITCH_BLDC_DOWN | Lower limit triggered during heating, heater stopped |
 | LIMIT_SWITCH_STUCK | Both BLDC limit switches triggered simultaneously, possible switch fault |
-| 518P_SENSOR_TYPE_MISMATCH | 升温或自整定前读回的 518P 传感器类型与下位机期望值不一致 |
+| 518P_SENSOR_TYPE_MISMATCH | 升温或自整定启动前，或运行中巡检发现 518P 传感器类型与下位机期望值不一致 |
 
 **字段说明：**
 
@@ -1169,10 +1172,10 @@ tempctrl status
 {"type":"alarm","code":10,"name":"518P_SENSOR_TYPE_MISMATCH","time":"2026-12-09 10:30:05","message":"518P sensor type mismatch: expected 1, actual 0"}
 ```
 
-每次因类型不一致拒绝启动时，下位机分别向 Linux 通信串口（UART4）和调试串口（UART5）排队发送一次报警，帧尾为 `\r\n`。请求响应和主动报警应按各自的 JSON 字段识别。`alarm status` 可查询 `fault_code`，排查并统一传感器类型后可用 `alarm reset` 清除报警，再发送升温命令触发重新校验。
+每次因类型不一致拒绝启动，或在运行中首次检出类型不一致时，下位机分别向 Linux 通信串口（UART4）和调试串口（UART5）排队发送一次报警，帧尾为 `\r\n`。运行中停热重试期间沿用该次报警。请求响应和主动报警应按各自的 JSON 字段识别。`alarm status` 可查询 `fault_code`，排查并统一传感器类型后可用 `alarm reset` 清除报警，再发送升温命令触发重新校验。
 
 **注意事项：**
-- 运行期间触发的加热联锁故障会停止加热。故障码 `10` 在启动前触发，拒绝本次启动请求。
+- 运行期间触发的加热联锁故障会停止加热。故障码 `10` 在启动前触发时拒绝本次启动，在运行中触发时请求停热。
 - 故障发生和清除时均会写入 FlashDB 日志，供历史查询
 
 ---
@@ -1331,5 +1334,8 @@ tempctrl status
 
 | 日期 | 修订内容 |
 |------|----------|
+| 2026/12/09 | 增加升温和自整定期间的 60 秒传感器类型巡检、类型不一致停热及停热待确认响应。 |
 | 2026/12/09 | 更新 518P 升温和自整定前的传感器类型校验。新增故障码 `10`、主动报警及拒绝启动响应。 |
+| 2026/12/08 | 第 17 节在炉膛升降故障主动报文中新增数字字段 `feedback_fault`，并补充故障码 1、2 的上位机显示文案。 |
+| 2026/12/08 | 第 11、17 节更新低速保护参数。启动宽限期为 1.5 秒，随后连续两个约 500 ms 窗口的有效边沿率低于 31 边沿/秒（约 2 mm/s），且两个窗口合计有有效边沿时，停机并上报故障码 2。 |
 

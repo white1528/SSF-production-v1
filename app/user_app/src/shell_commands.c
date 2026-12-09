@@ -1035,6 +1035,9 @@ static bool check_518p_sensor_type(cJSON *root)
         case SENSOR_TYPE_READ_FAILED:
             cJSON_AddStringToObject(root, "error", "sensor_type_read_failed");
             break;
+        case SENSOR_TYPE_STOP_PENDING:
+            cJSON_AddStringToObject(root, "error", "sensor_type_stop_pending");
+            break;
     }
     return false;
 }
@@ -1126,10 +1129,8 @@ static int cmd_518p(int argc, char *argv[])
             }
             else if (strcmp(argv[2], "stop") == 0)
             {
-                app_518p_result_t result = app_518p_cmd_stop();
-                if (result == APP_518P_OK)
+                if (safety_518p_stop_locked())
                 {
-                    g_sys.p518p.heating_active = false;
                     cJSON_AddStringToObject(root, "message", "Temperature control stopped");
                 }
                 else
@@ -1155,7 +1156,7 @@ static int cmd_518p(int argc, char *argv[])
                     app_518p_result_t result = app_518p_cmd_set_stage_temp(htemp, htime, ctemp, ctime, mode);
                     if (result == APP_518P_OK)
                     {
-                        g_sys.p518p.heating_active = true;
+                        safety_518p_track_start(false);
                         cJSON_AddStringToObject(root, "message", "Stage temperature set successfully");
                     }
                     else if (result == APP_518P_ERR_PROTECTION_TRIGGERED)
@@ -1210,6 +1211,7 @@ static int cmd_518p(int argc, char *argv[])
                     app_518p_result_t result = app_518p_cmd_self_tuning(temp);
                     if (result == APP_518P_OK)
                     {
+                        safety_518p_track_start(true);
                         cJSON_AddStringToObject(root, "message", "Self-tuning started");
                     }
                     else if (result == APP_518P_ERR_PROTECTION_TRIGGERED)
@@ -1269,7 +1271,7 @@ static int cmd_518p(int argc, char *argv[])
 
                         if (result == APP_518P_OK)
                         {
-                            g_sys.p518p.heating_active = true;
+                            safety_518p_track_start(false);
                             cJSON_AddNumberToObject(root, "seg_count", total_segs);
                             cJSON_AddStringToObject(root, "message",
                                 "Program segments written successfully");

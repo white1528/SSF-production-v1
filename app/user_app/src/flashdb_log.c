@@ -28,10 +28,11 @@
 
 /* ==================== FlashDB 实例 ==================== */
 
-static struct fdb_tsdb g_run_log;
-static struct fdb_tsdb g_fault_log;
-static SemaphoreHandle_t s_run_log_lock = NULL;
-static SemaphoreHandle_t s_fault_log_lock = NULL;
+/* 每个日志库绑定自己的互斥锁，FlashDB 通过回调在读写时加锁。 */
+static struct {
+    struct fdb_tsdb db;      /* 对应运行或故障日志分区的时序数据库实例。 */
+    SemaphoreHandle_t lock; /* 该库独用的读写互斥锁，由 FlashDB 回调获取和释放。 */
+} s_run_log, s_fault_log;
 
 static bool s_log_inited = false;
 
@@ -41,32 +42,32 @@ static bool s_log_inited = false;
 static void run_log_storage_lock(fdb_db_t db)
 {
     (void)db;
-    if (s_run_log_lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
-        xSemaphoreTake(s_run_log_lock, portMAX_DELAY);
+    if (s_run_log.lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        xSemaphoreTake(s_run_log.lock, portMAX_DELAY);
     }
 }
 
 static void run_log_storage_unlock(fdb_db_t db)
 {
     (void)db;
-    if (s_run_log_lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
-        xSemaphoreGive(s_run_log_lock);
+    if (s_run_log.lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        xSemaphoreGive(s_run_log.lock);
     }
 }
 
 static void fault_log_storage_lock(fdb_db_t db)
 {
     (void)db;
-    if (s_fault_log_lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
-        xSemaphoreTake(s_fault_log_lock, portMAX_DELAY);
+    if (s_fault_log.lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        xSemaphoreTake(s_fault_log.lock, portMAX_DELAY);
     }
 }
 
 static void fault_log_storage_unlock(fdb_db_t db)
 {
     (void)db;
-    if (s_fault_log_lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
-        xSemaphoreGive(s_fault_log_lock);
+    if (s_fault_log.lock != NULL && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+        xSemaphoreGive(s_fault_log.lock);
     }
 }
 
@@ -83,12 +84,12 @@ static fdb_time_t next_record_id(fdb_time_t last)
 
 static fdb_time_t get_run_log_timestamp(void)
 {
-    return next_record_id(g_run_log.last_time);
+    return next_record_id(s_run_log.db.last_time);
 }
 
 static fdb_time_t get_fault_log_timestamp(void)
 {
-    return next_record_id(g_fault_log.last_time);
+    return next_record_id(s_fault_log.db.last_time);
 }
 
 /* ==================== 内部辅助函数 ==================== */
@@ -117,7 +118,7 @@ static void run_log_write_internal(uint8_t level, uint16_t event_code, const cha
     struct fdb_blob blob;
     fdb_blob_make(&blob, &entry, sizeof(entry));
     /* fdb_tsl_append 内部在持锁状态下调用 get_run_log_timestamp()，消除多任务竞态 */
-    fdb_tsl_append(&g_run_log, &blob);
+    fdb_tsl_append(&s_run_log.db, &blob);
 }
 
 /* ==================== 运行日志写入 ==================== */
@@ -159,7 +160,7 @@ void fault_log_write(uint8_t fault_code, const char *msg, bool cleared)
     struct fdb_blob blob;
     fdb_blob_make(&blob, &entry, sizeof(entry));
     /* fdb_tsl_append 内部在持锁状态下调用 get_fault_log_timestamp()，消除多任务竞态 */
-    fdb_tsl_append(&g_fault_log, &blob);
+    fdb_tsl_append(&s_fault_log.db, &blob);
 }
 
 /* ==================== 查询回调上下文 ==================== */
@@ -188,7 +189,7 @@ static bool collect_record(fdb_tsl_t tsl, void *arg)
     /* Both persistent payloads begin with the event time in seconds. */
     memcpy(&event_time, dst, sizeof(event_time));
     if (event_time < q->start || (q->end && event_time > q->end)) return false;
-    if (q->db == &g_run_log) {
+    if (q->db == &s_run_log.db) {
         run_log_entry_t *e = (run_log_entry_t *)dst;
         e->message[sizeof(e->message)-1] = 0;
     } else {
@@ -214,7 +215,7 @@ static int snapshot(fdb_tsdb_t db, uint32_t start, uint32_t end,
 int run_log_snapshot(uint32_t start, uint32_t end, run_log_entry_t *entries,
                      int limit, uint32_t *total)
 {
-    return snapshot(&g_run_log, start, end, entries, sizeof(*entries), limit, total);
+    return snapshot(&s_run_log.db, start, end, entries, sizeof(*entries), limit, total);
 }
 
 int run_log_query(uint32_t start, uint32_t end, run_log_entry_t *entries, int limit)
@@ -225,7 +226,7 @@ int run_log_query(uint32_t start, uint32_t end, run_log_entry_t *entries, int li
 int fault_log_snapshot(uint32_t start, uint32_t end, fault_log_entry_t *entries,
                      int limit, uint32_t *total)
 {
-    return snapshot(&g_fault_log, start, end, entries, sizeof(*entries), limit, total);
+    return snapshot(&s_fault_log.db, start, end, entries, sizeof(*entries), limit, total);
 }
 
 int fault_log_query(uint32_t start, uint32_t end, fault_log_entry_t *entries, int limit)
@@ -238,13 +239,13 @@ int fault_log_query(uint32_t start, uint32_t end, fault_log_entry_t *entries, in
 uint32_t run_log_get_count(void)
 {
     if (!s_log_inited) return 0;
-    return (uint32_t)fdb_tsl_query_count(&g_run_log, 0, FDB_LOG_TIME_MAX, FDB_TSL_WRITE);
+    return (uint32_t)fdb_tsl_query_count(&s_run_log.db, 0, FDB_LOG_TIME_MAX, FDB_TSL_WRITE);
 }
 
 uint32_t fault_log_get_count(void)
 {
     if (!s_log_inited) return 0;
-    return (uint32_t)fdb_tsl_query_count(&g_fault_log, 0, FDB_LOG_TIME_MAX, FDB_TSL_WRITE);
+    return (uint32_t)fdb_tsl_query_count(&s_fault_log.db, 0, FDB_LOG_TIME_MAX, FDB_TSL_WRITE);
 }
 
 /* ==================== 初始化 ==================== */
@@ -258,32 +259,32 @@ int flashdb_log_init(void)
     }
 
     /* 创建互斥锁，保护 FlashDB TSDB 读写 */
-    if (s_run_log_lock == NULL) {
-        s_run_log_lock = xSemaphoreCreateMutex();
-        if (s_run_log_lock == NULL) {
+    if (s_run_log.lock == NULL) {
+        s_run_log.lock = xSemaphoreCreateMutex();
+        if (s_run_log.lock == NULL) {
             return -3;
         }
     }
-    if (s_fault_log_lock == NULL) {
-        s_fault_log_lock = xSemaphoreCreateMutex();
-        if (s_fault_log_lock == NULL) {
+    if (s_fault_log.lock == NULL) {
+        s_fault_log.lock = xSemaphoreCreateMutex();
+        if (s_fault_log.lock == NULL) {
             return -4;
         }
     }
 
-    memset(&g_run_log, 0, sizeof(g_run_log));
-    fdb_tsdb_control(&g_run_log, FDB_TSDB_CTRL_SET_LOCK,   (void *)run_log_storage_lock);
-    fdb_tsdb_control(&g_run_log, FDB_TSDB_CTRL_SET_UNLOCK, (void *)run_log_storage_unlock);
-    ret = fdb_tsdb_init(&g_run_log, "run_log", "fdb_run_log",
+    memset(&s_run_log.db, 0, sizeof(s_run_log.db));
+    fdb_tsdb_control(&s_run_log.db, FDB_TSDB_CTRL_SET_LOCK,   (void *)run_log_storage_lock);
+    fdb_tsdb_control(&s_run_log.db, FDB_TSDB_CTRL_SET_UNLOCK, (void *)run_log_storage_unlock);
+    ret = fdb_tsdb_init(&s_run_log.db, "run_log", "fdb_run_log",
                         get_run_log_timestamp, sizeof(run_log_entry_t), NULL);
     if (ret != FDB_NO_ERR) {
         return -1;
     }
 
-    memset(&g_fault_log, 0, sizeof(g_fault_log));
-    fdb_tsdb_control(&g_fault_log, FDB_TSDB_CTRL_SET_LOCK,   (void *)fault_log_storage_lock);
-    fdb_tsdb_control(&g_fault_log, FDB_TSDB_CTRL_SET_UNLOCK, (void *)fault_log_storage_unlock);
-    ret = fdb_tsdb_init(&g_fault_log, "fault_log", "fdb_fault_log",
+    memset(&s_fault_log.db, 0, sizeof(s_fault_log.db));
+    fdb_tsdb_control(&s_fault_log.db, FDB_TSDB_CTRL_SET_LOCK,   (void *)fault_log_storage_lock);
+    fdb_tsdb_control(&s_fault_log.db, FDB_TSDB_CTRL_SET_UNLOCK, (void *)fault_log_storage_unlock);
+    ret = fdb_tsdb_init(&s_fault_log.db, "fault_log", "fdb_fault_log",
                         get_fault_log_timestamp, sizeof(fault_log_entry_t), NULL);
     if (ret != FDB_NO_ERR) {
         return -2;

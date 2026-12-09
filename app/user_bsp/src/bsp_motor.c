@@ -9,21 +9,35 @@
 #include "bsp_limit_switch.h"
 #include "lift_feedback.h"
 
-static volatile uint32_t lift_position, lift_edges, lift_invalid;
-static unsigned lift_ab;
-static uint32_t lift_zero, lift_rate_ms, lift_rate_edges, lift_rate;
-static uint32_t lift_sample_edges, lift_sample_ms, lift_rate_invalid;
-static bool lift_sample_valid;
+/* 编码器中断更新计数和相位，任务通过关中断读取快照并更新测速、归零及保护状态。 */
+static struct {
+    volatile uint32_t position; /* 编码器中断按方向增减的累计位置，使用无符号回绕。 */
+    volatile uint32_t edges;    /* 编码器中断累计的有效边沿数，与运动方向无关。 */
+    volatile uint32_t invalid;  /* A、B 两相同时变化的非法跳变累计次数。 */
+    unsigned ab;                /* 上次读取的 A、B 相组合，供中断判断方向。 */
+
+    uint32_t rate_ms;           /* 上次采样的系统毫秒时刻，也是下一测速窗口的起点。 */
+    uint32_t rate_edges;        /* 测速窗口起点的累计有效边沿数。 */
+    uint32_t rate;              /* 最近一次计算的有效边沿率，单位为边沿/秒。 */
+    uint32_t sample_edges;      /* 最近一个已完成测速窗口内的有效边沿数。 */
+    uint32_t sample_ms;         /* 最近一个已完成测速窗口的实际时长，单位 ms。 */
+    uint32_t rate_invalid;      /* 测速窗口起点的非法跳变累计次数。 */
+    bool sample_valid;          /* 最近完成的测速窗口内无非法跳变，重置测速时清除。 */
+
+    uint32_t zero;              /* 停在稳定下限位时锁存的位置计数，作为相对位置零点。 */
+    volatile bool homed;        /* 已建立位置基准，非法跳变或限位冲突时清除。 */
+    uint32_t home_ms;           /* 首次满足归零条件的系统毫秒时刻，用于限位稳态确认。 */
+    bool home_pending;          /* 已开始下限位稳定计时，归零条件中断时清除。 */
+
+    lift_feedback_t feedback;   /* 反馈保护的计时、测速窗口和锁存故障状态。 */
+    bsp_brushless_motor_handle_t *motor; /* 初始化时关联的升降电机句柄，供保护路径停机。 */
+} s_lift;
 /* 39:1 reduction, one encoder cycle per motor revolution, four edges per cycle. */
 static const uint32_t lift_cpr = 156;
 static const uint32_t lift_min_edges = 31; /* Edges per second, approximately 2 mm/s. */
 static const uint32_t lift_timeout = 60000;
 static const int lift_sign = 1;
-static volatile bool lift_homed;
-static uint32_t lift_home_ms;
-static bool lift_home_pending;
-static lift_feedback_t lift_feedback;
-static bsp_brushless_motor_handle_t *lift_motor;
+
 static unsigned lift_read_ab(void)
 {
     uint32_t pins = GPIOE->IDR;
@@ -32,49 +46,49 @@ static unsigned lift_read_ab(void)
 void bsp_lift_encoder_irq(void)
 {
     unsigned next = lift_read_ab();
-    int step = lift_step(lift_ab, next);
+    int step = lift_step(s_lift.ab, next);
 
-    if((lift_ab ^ next) == 3u)
+    if((s_lift.ab ^ next) == 3u)
     {
-        lift_invalid++;
-        lift_homed = false;
+        s_lift.invalid++;
+        s_lift.homed = false;
     }
 
     if(step)
     {
-        lift_position += (uint32_t)(step * lift_sign);
-        lift_edges++;
+        s_lift.position += (uint32_t)(step * lift_sign);
+        s_lift.edges++;
     }
 
-    lift_ab = next;
+    s_lift.ab = next;
 }
 static void lift_reset_rate(void)
 {
-    lift_rate_ms = HAL_GetTick();
-    lift_rate_edges = lift_edges;
-    lift_rate_invalid = lift_invalid;
-    lift_rate = 0;
-    lift_sample_valid = false;
+    s_lift.rate_ms = HAL_GetTick();
+    s_lift.rate_edges = s_lift.edges;
+    s_lift.rate_invalid = s_lift.invalid;
+    s_lift.rate = 0;
+    s_lift.sample_valid = false;
 }
 void bsp_lift_get_status(bsp_lift_status_t *s)
 {
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
-    s->counts = (int32_t)(lift_position - lift_zero);
-    s->edges = lift_edges;
-    s->invalid_transitions = lift_invalid;
-    s->edges_per_second = lift_rate;
+    s->counts = (int32_t)(s_lift.position - s_lift.zero);
+    s->edges = s_lift.edges;
+    s->invalid_transitions = s_lift.invalid;
+    s->edges_per_second = s_lift.rate;
     s->counts_per_rev = lift_cpr;
     s->min_edges = lift_min_edges;
     s->timeout_ms = lift_timeout;
     s->direction_sign = lift_sign;
-    s->fault = lift_feedback.fault;
-    s->homed = lift_homed;
+    s->fault = s_lift.feedback.fault;
+    s->homed = s_lift.homed;
     s->speed_mm_s = -1.0;
-    if (lift_cpr && lift_sample_valid && lift_invalid == lift_rate_invalid &&
-        (uint32_t)(HAL_GetTick() - lift_rate_ms) <= 2000)
+    if (lift_cpr && s_lift.sample_valid && s_lift.invalid == s_lift.rate_invalid &&
+        (uint32_t)(HAL_GetTick() - s_lift.rate_ms) <= 2000)
     {
-        s->speed_mm_s = (double)lift_sample_edges * 10000.0 / lift_sample_ms / lift_cpr;
+        s->speed_mm_s = (double)s_lift.sample_edges * 10000.0 / s_lift.sample_ms / lift_cpr;
     }
     __set_PRIMASK(mask);
 }
@@ -84,12 +98,12 @@ bool bsp_lift_clear_fault(void)
     bool ok = false;
     __disable_irq();
 
-    if(lift_motor && !lift_motor->power_on)
+    if(s_lift.motor && !s_lift.motor->power_on)
     {
-        lift_feedback.fault = 0;
+        s_lift.feedback.fault = 0;
         lift_reset_rate();
-        lift_homed = false;
-        lift_home_pending = false;
+        s_lift.homed = false;
+        s_lift.home_pending = false;
         ok = true;
     }
 
@@ -102,51 +116,51 @@ unsigned bsp_lift_monitor(bool down, bool up)
     unsigned event = 0;
     __disable_irq();
 
-    if(now - lift_rate_ms >= 100)
+    if(now - s_lift.rate_ms >= 100)
     {
-        lift_sample_edges = lift_edges - lift_rate_edges;
-        lift_sample_ms = now - lift_rate_ms;
-        lift_sample_valid = (lift_invalid == lift_rate_invalid);
-        lift_rate_invalid = lift_invalid;
-        lift_rate = (uint32_t)((uint64_t)lift_sample_edges * 1000 / lift_sample_ms);
-        lift_rate_edges = lift_edges;
-        lift_rate_ms = now;
+        s_lift.sample_edges = s_lift.edges - s_lift.rate_edges;
+        s_lift.sample_ms = now - s_lift.rate_ms;
+        s_lift.sample_valid = (s_lift.invalid == s_lift.rate_invalid);
+        s_lift.rate_invalid = s_lift.invalid;
+        s_lift.rate = (uint32_t)((uint64_t)s_lift.sample_edges * 1000 / s_lift.sample_ms);
+        s_lift.rate_edges = s_lift.edges;
+        s_lift.rate_ms = now;
     }
 
-    if(lift_motor && lift_motor->power_on && !lift_feedback.fault)
+    if(s_lift.motor && s_lift.motor->power_on && !s_lift.feedback.fault)
     {
-        event = lift_check(&lift_feedback, now, lift_edges, 1500, 1000, 500, lift_timeout, lift_min_edges);
+        event = lift_check(&s_lift.feedback, now, s_lift.edges, 1500, 1000, 500, lift_timeout, lift_min_edges);
 
         if(event)
         {
-            bsp_brushless_motor_stop(lift_motor);
-            lift_homed = false;
+            bsp_brushless_motor_stop(s_lift.motor);
+            s_lift.homed = false;
         }
     }
 
     /* Reference only when stopped at a stable, unambiguous lower limit. */
-    if(lift_motor && !lift_motor->power_on && down && !up && !lift_feedback.fault)
+    if(s_lift.motor && !s_lift.motor->power_on && down && !up && !s_lift.feedback.fault)
     {
-        if(!lift_home_pending)
+        if(!s_lift.home_pending)
         {
-            lift_home_pending = true;
-            lift_home_ms = now;
+            s_lift.home_pending = true;
+            s_lift.home_ms = now;
         }
 
-        if(now - lift_home_ms >= 100)
+        if(now - s_lift.home_ms >= 100)
         {
-            lift_zero = lift_position;
-            lift_homed = true;
+            s_lift.zero = s_lift.position;
+            s_lift.homed = true;
         }
     }
     else
     {
-        lift_home_pending = false;
+        s_lift.home_pending = false;
     }
 
     if(down && up)
     {
-        lift_homed = false;
+        s_lift.homed = false;
     }
 
     __set_PRIMASK(mask);
@@ -305,9 +319,9 @@ motor_result_t bsp_brushless_motor_init(bsp_brushless_motor_handle_t *handle)
         return MOTOR_ERR_INVALID_PARAM;
     }
 
-    lift_motor = handle;
+    s_lift.motor = handle;
     lift_reset_rate();
-    lift_ab = lift_read_ab();
+    s_lift.ab = lift_read_ab();
     /* Initialize handle */
     handle->state = MOTOR_STATE_STOP;
     handle->direction = MOTOR_DIR_UP;
@@ -344,7 +358,7 @@ static motor_result_t lift_control_locked(bsp_brushless_motor_handle_t *handle,
             return MOTOR_ERR_INVALID_PARAM;
         }
 
-        if(lift_feedback.fault || !bsp_brushless_motor_check_limit(direction))
+        if(s_lift.feedback.fault || !bsp_brushless_motor_check_limit(direction))
         {
             return MOTOR_ERR_FEEDBACK;
         }
@@ -353,7 +367,7 @@ static motor_result_t lift_control_locked(bsp_brushless_motor_handle_t *handle,
         if(!handle->power_on)
         {
             lift_reset_rate();
-            lift_start(&lift_feedback, HAL_GetTick(), lift_edges);
+            lift_start(&s_lift.feedback, HAL_GetTick(), s_lift.edges);
         }
     }
 

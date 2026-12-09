@@ -85,6 +85,9 @@ void safety_518p_load_sensor_type(void);
 bool safety_518p_lock(void);
 void safety_518p_unlock(void);
 bool safety_518p_stop(void);
+/* Call with the 518P lock held. */
+bool safety_518p_stop_locked(void);
+void safety_518p_track_start(bool self_tuning);
 bool safety_518p_sensor_type_valid(long sensor_type);
 bool safety_518p_sensor_restore_done(void);
 bool safety_518p_save_sensor_type(uint16_t sensor_type);
@@ -93,7 +96,8 @@ typedef enum {
     SENSOR_TYPE_MATCH,
     SENSOR_TYPE_MISMATCH,
     SENSOR_TYPE_READ_FAILED,
-    SENSOR_TYPE_STORAGE_UNAVAILABLE
+    SENSOR_TYPE_STORAGE_UNAVAILABLE,
+    SENSOR_TYPE_STOP_PENDING
 } safety_sensor_type_result_t;
 
 /* The caller holds the 518P lock through the check and heating command. */

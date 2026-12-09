@@ -14,15 +14,18 @@ static int debug_putchar(int ch)
     if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED)
         return HAL_UART_Transmit(&huart5, &byte, 1, 10) == HAL_OK ? ch : EOF;
 
-    static char line[256];
-    static unsigned used;
+    /* 临界区保护缓冲区及写入位置，换行或缓冲区写满时入队并重置位置。 */
+    static struct {
+        char line[256]; /* 待入队的诊断文字，末尾留一个字节写入字符串结束符。 */
+        unsigned used;  /* 已写入的字节数，也是下一个写入位置。 */
+    } pending;
     int result = ch;
     taskENTER_CRITICAL();
-    line[used++] = (char)byte;
-    if (byte == '\n' || used == sizeof(line) - 1) {
-        line[used] = 0;
-        if (debug_shell_send(line) != 0) result = EOF;
-        used = 0;
+    pending.line[pending.used++] = (char)byte;
+    if (byte == '\n' || pending.used == sizeof(pending.line) - 1) {
+        pending.line[pending.used] = 0;
+        if (debug_shell_send(pending.line) != 0) result = EOF;
+        pending.used = 0;
     }
     taskEXIT_CRITICAL();
     return result;
