@@ -40,6 +40,7 @@
 #define EVT_SYSTEM_BOOT         0x000D  /**< 系统上电/重启 */
 #define EVT_USER_STOP           0x000E  /**< 用户手动停止加热 */
 #define EVT_LIMIT_ALARM_CLEARED 0x000F  /**< 限位报警自动清除 */
+#define EVT_518P_SENSOR_CONFIG  0x0010  /**< 518P 传感器类型配置 */
 
 /* ==================== 日志数据结构 ==================== */
 

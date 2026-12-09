@@ -39,6 +39,7 @@ typedef enum {
     FAULT_CODE_LIMIT_SWITCH_BLDC_UP,    /**< 加热时上行程开关触发 */
     FAULT_CODE_LIMIT_SWITCH_BLDC_DOWN,  /**< 加热时下行程开关触发 */
     FAULT_CODE_LIMIT_SWITCH_STUCK,      /**< 上下限位同时触发（限位开关故障） */
+    FAULT_CODE_518P_SENSOR_TYPE_MISMATCH, /**< 518P 回读类型与保存值不一致 */
 } fault_code_t;
 
 /* ==================== 518P 参数子结构 ==================== */

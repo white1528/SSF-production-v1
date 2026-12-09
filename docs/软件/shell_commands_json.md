@@ -1063,6 +1063,22 @@ tempctrl status
 }
 ```
 
+#### 升温前校验传感器类型
+
+`518p set temp`、`518p set program` 和 `518p set selftun` 在启动前读回 518P 当前的传感器类型，V7 读取 `Sn`，V9 读取 `lnP`。期望值为下位机从 Flash 加载或最近一次保存成功的类型。Flash 可用且没有有效记录时，期望值为 S 型（`1`）。
+
+| `error` | 含义 |
+|---------|------|
+| `sensor_type_mismatch` | 类型不一致，拒绝本次启动并上报故障码 `10`。响应中的 `expected` 和 `actual` 为整数，分别表示期望值和 518P 回读值。 |
+| `sensor_type_read_failed` | 518P 类型读取失败或版本未知，拒绝本次启动。 |
+| `sensor_type_storage_unavailable` | Flash 配置存储不可用，拒绝本次启动。 |
+
+例如，下位机期望 S 型（`1`），518P 当前为 K 型（`0`）时，升温命令响应如下。
+
+```json
+{"info":"518p","cmd":"set","subcmd":"temp","error":"sensor_type_mismatch","expected":1,"actual":0}
+```
+
 #### 重置参数
 
 ```bash
@@ -1074,6 +1090,8 @@ tempctrl status
 | 参数 | 类型 | 描述 |
 |------|------|------|
 | sensor_type | int | 温度传感器类型 (0=K型, 1=S型, 21=PT100) 高温烧结炉请选择选择S型温度传感器|
+
+518P 参数重置成功后，下位机保存传感器类型到 Flash。保存失败时返回 `Parameters reset but failed to save sensor type`。
 
 **JSON 输出：**
 
@@ -1117,13 +1135,14 @@ tempctrl status
 | LIMIT_SWITCH_BLDC_UP | Upper limit triggered during heating, heater stopped |
 | LIMIT_SWITCH_BLDC_DOWN | Lower limit triggered during heating, heater stopped |
 | LIMIT_SWITCH_STUCK | Both BLDC limit switches triggered simultaneously, possible switch fault |
+| 518P_SENSOR_TYPE_MISMATCH | 升温或自整定前读回的 518P 传感器类型与下位机期望值不一致 |
 
 **字段说明：**
 
 | 字段 | 类型 | 描述 |
 |------|------|------|
 | type | string | 固定为 `"alarm"`，标识该报文为报警主动上报 |
-| code | int | 故障码数值（0-9），与故障码列表对应 |
+| code | int | 故障码数值（0–10），与故障码列表对应 |
 | name | string | 故障名称英文标识 |
 | time | string | 故障发生时间，格式 `YYYY-MM-DD HH:MM:SS` |
 | message | string | 故障描述信息（英文），描述触发原因 |
@@ -1142,9 +1161,18 @@ tempctrl status
 | 7 | LIMIT_SWITCH_BLDC_UP | 加热时上行程开关触发 |
 | 8 | LIMIT_SWITCH_BLDC_DOWN | 加热时下行程开关触发 |
 | 9 | LIMIT_SWITCH_STUCK | 限位开关故障（上下限位同时触发） |
+| 10 | 518P_SENSOR_TYPE_MISMATCH | 518P 温度传感器类型不一致 |
+
+**传感器类型不一致报警示例：**
+
+```json
+{"type":"alarm","code":10,"name":"518P_SENSOR_TYPE_MISMATCH","time":"2026-12-09 10:30:05","message":"518P sensor type mismatch: expected 1, actual 0"}
+```
+
+每次因类型不一致拒绝启动时，下位机分别向 Linux 通信串口（UART4）和调试串口（UART5）排队发送一次报警，帧尾为 `\r\n`。请求响应和主动报警应按各自的 JSON 字段识别。`alarm status` 可查询 `fault_code`，排查并统一传感器类型后可用 `alarm reset` 清除报警，再发送升温命令触发重新校验。
 
 **注意事项：**
-- 故障发生后系统会自动停止加热，需排查原因后复位
+- 运行期间触发的加热联锁故障会停止加热。故障码 `10` 在启动前触发，拒绝本次启动请求。
 - 故障发生和清除时均会写入 FlashDB 日志，供历史查询
 
 ---
@@ -1298,4 +1326,10 @@ tempctrl status
 ```
 
 ---
+
+## 修订历史
+
+| 日期 | 修订内容 |
+|------|----------|
+| 2026/12/09 | 更新 518P 升温和自整定前的传感器类型校验。新增故障码 `10`、主动报警及拒绝启动响应。 |
 

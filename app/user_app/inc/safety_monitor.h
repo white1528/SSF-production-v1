@@ -80,6 +80,24 @@ fault_code_t safety_get_fault_code(void);
  *        创建 518P 监控任务、限位监控任务、风速监控任务，创建时间节拍软件定时器
  */
 void safety_monitor_init(void);
+void safety_518p_load_sensor_type(void);
+
+bool safety_518p_lock(void);
+void safety_518p_unlock(void);
+bool safety_518p_stop(void);
+bool safety_518p_sensor_type_valid(long sensor_type);
+bool safety_518p_sensor_restore_done(void);
+bool safety_518p_save_sensor_type(uint16_t sensor_type);
+
+typedef enum {
+    SENSOR_TYPE_MATCH,
+    SENSOR_TYPE_MISMATCH,
+    SENSOR_TYPE_READ_FAILED,
+    SENSOR_TYPE_STORAGE_UNAVAILABLE
+} safety_sensor_type_result_t;
+
+/* The caller holds the 518P lock through the check and heating command. */
+safety_sensor_type_result_t safety_518p_check_sensor_type(uint16_t *expected, uint16_t *actual);
 
 /* ==================== 任务函数声明 ==================== */
 

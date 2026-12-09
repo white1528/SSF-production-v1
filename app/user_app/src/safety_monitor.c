@@ -23,7 +23,9 @@ extern volatile unsigned int ssf_upgrade_busy;
 #include "cJSON.h"
 #include "main.h"
 #include "FreeRTOS.h"
+#include "semphr.h"
 #include "task.h"
+#include "flashdb.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -48,6 +50,13 @@ static uint32_t s_518p_offline_sec = 0;
 
 /** 518P 监控任务是否已初始化（防止重复初始化） */
 static bool s_518p_monitor_inited = false;
+static SemaphoreHandle_t s_518p_lock;
+static struct fdb_kvdb s_sensor_db;
+static bool s_sensor_db_ready;
+static volatile bool s_sensor_load_done;
+static volatile bool s_sensor_restore_done;
+static uint16_t s_saved_sensor_type = UINT16_MAX;
+static const char s_sensor_key[] = "518p_sensor_type";
 
 /** 限位监控任务是否已初始化 */
 static bool s_limit_monitor_inited = false;
@@ -65,13 +74,116 @@ static bool s_518p_sensor_err_logged = false;
 
 static void alarm_stop_heater(void)
 {
-    app_518p_cmd_stop();
+    safety_518p_stop();
+}
+
+bool safety_518p_lock(void)
+{
+    return s_518p_lock != NULL && xSemaphoreTake(s_518p_lock, pdMS_TO_TICKS(500)) == pdTRUE;
+}
+
+void safety_518p_unlock(void)
+{
+    xSemaphoreGive(s_518p_lock);
+}
+
+bool safety_518p_stop(void)
+{
+    if (s_518p_lock == NULL)
+        return app_518p_cmd_stop() == APP_518P_OK;
+    if (!safety_518p_lock())
+        return false;
+
+    bool stopped = app_518p_cmd_stop() == APP_518P_OK;
+    safety_518p_unlock();
+    return stopped;
+}
+
+bool safety_518p_sensor_type_valid(long sensor_type)
+{
+    return sensor_type == 0 || sensor_type == 1 || sensor_type == 21;
+}
+
+bool safety_518p_sensor_restore_done(void)
+{
+    return s_sensor_restore_done;
+}
+
+/* The caller holds s_518p_lock from the controller write through the save. */
+bool safety_518p_save_sensor_type(uint16_t sensor_type)
+{
+    struct fdb_blob blob;
+    if (!s_sensor_db_ready)
+        return false;
+    if (sensor_type == s_saved_sensor_type)
+        return true;
+    if (fdb_kv_set_blob(&s_sensor_db, s_sensor_key,
+                        fdb_blob_make(&blob, &sensor_type, sizeof(sensor_type))) != FDB_NO_ERR)
+        return false;
+
+    s_saved_sensor_type = sensor_type;
+    return true;
+}
+
+void safety_518p_load_sensor_type(void)
+{
+    uint16_t stored_type = UINT16_MAX;
+    struct fdb_blob blob;
+
+    s_sensor_db_ready = fdb_kvdb_init(&s_sensor_db, "sensor", "fdb_kvdb1", NULL, NULL) == FDB_NO_ERR;
+    if (!s_sensor_db_ready)
+        run_log_warn(EVT_518P_SENSOR_CONFIG, "518P sensor type storage unavailable");
+    else if (fdb_kv_get_blob(&s_sensor_db, s_sensor_key,
+                             fdb_blob_make(&blob, &stored_type, sizeof(stored_type))) == sizeof(stored_type) &&
+             blob.saved.len == sizeof(stored_type) && safety_518p_sensor_type_valid(stored_type))
+        s_saved_sensor_type = stored_type;
+    s_sensor_load_done = true;
+}
+
+static void restore_518p_sensor_type(void)
+{
+    uint16_t sensor_type = s_saved_sensor_type == UINT16_MAX ? 1 : s_saved_sensor_type; /* S type */
+    bsp_518p_version_t version = bsp_518p_get_version(&bsp_518p_handle);
+    if (version == BSP_518P_VERSION_V7 || version == BSP_518P_VERSION_V9)
+    {
+        bsp_518p_common_cmd_t cmd = version == BSP_518P_VERSION_V7 ? BSP_518P_Sn_CMD : BSP_518P_lnP_CMD;
+        if (bsp_518p_write(&bsp_518p_handle, cmd, (float)sensor_type, 500) != BSP_518P_OK)
+            run_log_warn(EVT_518P_SENSOR_CONFIG, "Failed to restore 518P sensor type");
+    }
+    else
+        run_log_warn(EVT_518P_SENSOR_CONFIG, "Cannot restore sensor type: unknown 518P version");
+
+    s_sensor_restore_done = true;
 }
 
 static void alarm_send_json(fault_code_t code, const char *message)
 {
     sys_trigger_alarm(code, message);
     fault_log_write(code, message, false);
+}
+
+safety_sensor_type_result_t safety_518p_check_sensor_type(uint16_t *expected, uint16_t *actual)
+{
+    if (!s_sensor_db_ready)
+        return SENSOR_TYPE_STORAGE_UNAVAILABLE;
+
+    bsp_518p_version_t version = bsp_518p_get_version(&bsp_518p_handle);
+    if (version != BSP_518P_VERSION_V7 && version != BSP_518P_VERSION_V9)
+        return SENSOR_TYPE_READ_FAILED;
+
+    bsp_518p_common_cmd_t cmd = version == BSP_518P_VERSION_V7 ? BSP_518P_Sn_CMD : BSP_518P_lnP_CMD;
+    if (bsp_518p_read(&bsp_518p_handle, cmd, actual, 500) != BSP_518P_OK)
+        return SENSOR_TYPE_READ_FAILED;
+
+    *expected = s_saved_sensor_type == UINT16_MAX ? 1 : s_saved_sensor_type;
+    if (*expected == *actual)
+        return SENSOR_TYPE_MATCH;
+
+    char message[64];
+    snprintf(message, sizeof(message), "518P sensor type mismatch: expected %u, actual %u",
+             (unsigned)*expected, (unsigned)*actual);
+    alarm_send_json(FAULT_CODE_518P_SENSOR_TYPE_MISMATCH, message);
+    return SENSOR_TYPE_MISMATCH;
 }
 
 static void send_lift_fault_json(unsigned fault)
@@ -209,6 +321,7 @@ void safety_518p_monitor_task(void const *argument)
         return;
     }
     s_518p_monitor_inited = true;
+    bool controller_polled = false;
 
     for (;;)
     {
@@ -218,7 +331,25 @@ void safety_518p_monitor_task(void const *argument)
 
         /* 尝试读取 518P 温度 */
         if (ssf_upgrade_busy) { osDelay(100); continue; }
+        if (s_518p_lock != NULL && !safety_518p_lock()) { osDelay(100); continue; }
+        if (ssf_upgrade_busy)
+        {
+            if (s_518p_lock != NULL)
+                safety_518p_unlock();
+            osDelay(100);
+            continue;
+        }
         app_518p_result_t ret = app_518p_cmd_read_temp(&pv, &sv, &ctrl);
+
+        if (!s_sensor_restore_done && (ret == APP_518P_OK || ret == APP_518P_ERR_BSP))
+        {
+            /* Allow the driver's startup stop to run, then poll through its mutex before writing. */
+            if (controller_polled && s_sensor_load_done && s_518p_lock != NULL && !ssf_upgrade_busy)
+                restore_518p_sensor_type();
+            controller_polled = true;
+        }
+        if (s_518p_lock != NULL)
+            safety_518p_unlock();
 
         g_sys.p518p.pv = pv;
         g_sys.p518p.sv = sv;
@@ -351,6 +482,7 @@ void safety_monitor_init(void)
 {
     /* 初始化全局系统参数（默认时间 + 软件定时器）；FlashDB 日志在调度器启动后由 defaultTask 初始化 */
     sys_params_init();
+    s_518p_lock = xSemaphoreCreateMutex();
 
     /* 限位开关监控任务 */
     osThreadDef(limitMonitor, safety_limit_monitor_task, osPriorityRealtime, 0, 1024);

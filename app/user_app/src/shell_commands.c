@@ -1017,12 +1017,41 @@ static int cmd_pipe_temp_ctrl(int argc, char *argv[])
     return 0;
 }
 
-/**
- * @brief 518P控制器命令 (不区分大小写)
- * @param argc 参数数量
- * @param argv 参数数组
- * @return 命令执行结果
- */
+static bool check_518p_sensor_type(cJSON *root)
+{
+    uint16_t expected, actual;
+    switch (safety_518p_check_sensor_type(&expected, &actual))
+    {
+        case SENSOR_TYPE_MATCH:
+            return true;
+        case SENSOR_TYPE_MISMATCH:
+            cJSON_AddStringToObject(root, "error", "sensor_type_mismatch");
+            cJSON_AddNumberToObject(root, "expected", expected);
+            cJSON_AddNumberToObject(root, "actual", actual);
+            break;
+        case SENSOR_TYPE_STORAGE_UNAVAILABLE:
+            cJSON_AddStringToObject(root, "error", "sensor_type_storage_unavailable");
+            break;
+        case SENSOR_TYPE_READ_FAILED:
+            cJSON_AddStringToObject(root, "error", "sensor_type_read_failed");
+            break;
+    }
+    return false;
+}
+
+static bool check_518p_heating_status(cJSON *root)
+{
+    sys_518p_status_t status = sys_get_518p_status();
+    if (status == SYS_518P_STATUS_FAULT)
+        cJSON_AddStringToObject(root, "error", "518p_fault");
+    else if (status == SYS_518P_STATUS_SENSOR_ERR)
+        cJSON_AddStringToObject(root, "error", "Temperature sensor abnormal, heating rejected");
+    else
+        return true;
+    return false;
+}
+
+/** @brief 518P 控制器命令 */
 static int cmd_518p(int argc, char *argv[])
 {
     Shell *shell = shellGetCurrent();
@@ -1046,7 +1075,17 @@ static int cmd_518p(int argc, char *argv[])
     cJSON_AddStringToObject(root, "info", "518p");
     cJSON_AddStringToObject(root, "cmd", argv[1]);
 
-    if (strcmp(argv[1], "set") == 0)
+    bool locked = safety_518p_lock();
+    if (!locked)
+    {
+        cJSON_AddStringToObject(root, "error", "518P busy");
+    }
+    else if (argc >= 3 && strcmp(argv[1], "set") == 0 && strcmp(argv[2], "stop") != 0 &&
+             !safety_518p_sensor_restore_done())
+    {
+        cJSON_AddStringToObject(root, "error", "518P sensor type restore pending");
+    }
+    else if (strcmp(argv[1], "set") == 0)
     {
         if (argc < 3)
         {
@@ -1100,22 +1139,12 @@ static int cmd_518p(int argc, char *argv[])
             }
             else if (strcmp(argv[2], "temp") == 0)
             {
-                /* 检查 518P 全局状态 */
-                sys_518p_status_t status = sys_get_518p_status();
-                if (status == SYS_518P_STATUS_FAULT)
-                {
-                    cJSON_AddStringToObject(root, "error", "518p_fault");
-                }
-                else if (status == SYS_518P_STATUS_SENSOR_ERR)
-                {
-                    cJSON_AddStringToObject(root, "error", "Temperature sensor abnormal, heating rejected");
-                }
-                else if (argc < 8)
+                if (argc < 8)
                 {
                     cJSON_AddStringToObject(root, "error", "missing parameters");
                     cJSON_AddStringToObject(root, "Usage", "518p set temp <htemp> <htime> <ctemp> <ctime> <mode>");
                 }
-                else
+                else if (check_518p_sensor_type(root) && check_518p_heating_status(root))
                 {
                     float htemp = atof(argv[3]);
                     uint16_t htime = (uint16_t)atoi(argv[4]);
@@ -1148,36 +1177,34 @@ static int cmd_518p(int argc, char *argv[])
                 }
                 else
                 {
-                    uint16_t sensor_type = (uint16_t)atoi(argv[3]);
-                    app_518p_result_t result = app_518p_cmd_reset_params(sensor_type);
-                    if (result == APP_518P_OK)
+                    char *end;
+                    long sensor_type = strtol(argv[3], &end, 10);
+                    if (end == argv[3] || *end != '\0' || !safety_518p_sensor_type_valid(sensor_type))
                     {
-                        cJSON_AddStringToObject(root, "message", "Parameters reset to defaults");
+                        cJSON_AddStringToObject(root, "error", "Invalid sensor type");
+                    }
+                    else if (app_518p_cmd_reset_params((uint16_t)sensor_type) != APP_518P_OK)
+                    {
+                        cJSON_AddStringToObject(root, "error", "Failed to reset parameters");
+                    }
+                    else if (!safety_518p_save_sensor_type((uint16_t)sensor_type))
+                    {
+                        cJSON_AddStringToObject(root, "error", "Parameters reset but failed to save sensor type");
                     }
                     else
                     {
-                        cJSON_AddStringToObject(root, "error", "Failed to reset parameters");
+                        cJSON_AddStringToObject(root, "message", "Parameters reset to defaults");
                     }
                 }
             }
             else if (strcmp(argv[2], "selftun") == 0)
             {
-                /* 检查 518P 全局状态 */
-                sys_518p_status_t status = sys_get_518p_status();
-                if (status == SYS_518P_STATUS_FAULT)
-                {
-                    cJSON_AddStringToObject(root, "error", "518p_fault");
-                }
-                else if (status == SYS_518P_STATUS_SENSOR_ERR)
-                {
-                    cJSON_AddStringToObject(root, "error", "Temperature sensor abnormal, heating rejected");
-                }
-                else if (argc < 4)
+                if (argc < 4)
                 {
                     cJSON_AddStringToObject(root, "error", "missing temperature parameter");
                     cJSON_AddStringToObject(root, "Usage", "518p set selftun <temperature>");
                 }
-                else
+                else if (check_518p_sensor_type(root) && check_518p_heating_status(root))
                 {
                     float temp = atof(argv[3]);
                     app_518p_result_t result = app_518p_cmd_self_tuning(temp);
@@ -1215,7 +1242,7 @@ static int cmd_518p(int argc, char *argv[])
                         cJSON_AddStringToObject(root, "error",
                             "segment count out of range (1~50)");
                     }
-                    else
+                    else if (check_518p_sensor_type(root))
                     {
                         app_518p_segment_t seg_array[APP_518P_MAX_SEGMENTS];
 
@@ -1335,6 +1362,9 @@ static int cmd_518p(int argc, char *argv[])
     {
         cJSON_AddStringToObject(root, "error", "unknown command");
     }
+
+    if (locked)
+        safety_518p_unlock();
 
     char json_buf[512];
     memset(json_buf, 0, sizeof(json_buf));
@@ -1456,6 +1486,7 @@ static int cmd_alarm(int argc, char *argv[])
             case FAULT_CODE_LIMIT_SWITCH_OFF:       code_str = "LIMIT_SWITCH_OFF";       break;
             case FAULT_CODE_LIMIT_SWITCH_BLDC_UP:   code_str = "LIMIT_SWITCH_BLDC_UP";   break;
             case FAULT_CODE_LIMIT_SWITCH_BLDC_DOWN: code_str = "LIMIT_SWITCH_BLDC_DOWN"; break;
+            case FAULT_CODE_518P_SENSOR_TYPE_MISMATCH: code_str = "518P_SENSOR_TYPE_MISMATCH"; break;
             default:                                code_str = "UNKNOWN";               break;
         }
         cJSON_AddStringToObject(root, "fault_code", code_str);
@@ -1746,7 +1777,7 @@ static int cmd_upgrade(int argc, char **argv)
            (xTaskGetTickCount() - start) < pdMS_TO_TICKS(5000)) vTaskDelay(1);
     if (ssf_commands_active > 1) failed = 1;
     failed |= ssf_stop_local_outputs();
-    if (app_518p_cmd_stop() != APP_518P_OK) failed = 1;
+    if (!safety_518p_stop()) failed = 1;
     if (failed) {
         shellPrint(shell, "{\"info\":\"upgrade\",\"status\":\"rejected\",\"reason\":\"stop_failed\"}\r\n");
         return -1; /* No boot marker and no reset on any stop failure. */

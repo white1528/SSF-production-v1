@@ -900,6 +900,7 @@ void StartDefaultTask(void const * argument)
     {
         run_log_info(EVT_SYSTEM_BOOT, "System booted");
     }
+    safety_518p_load_sensor_type();
 
     for (;;)
     {

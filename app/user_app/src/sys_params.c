@@ -108,6 +108,7 @@ static void send_alarm_json(fault_code_t code, const char *message)
         case FAULT_CODE_LIMIT_SWITCH_BLDC_UP:   code_str = "LIMIT_SWITCH_BLDC_UP";   break;
         case FAULT_CODE_LIMIT_SWITCH_BLDC_DOWN: code_str = "LIMIT_SWITCH_BLDC_DOWN"; break;
         case FAULT_CODE_LIMIT_SWITCH_STUCK:     code_str = "LIMIT_SWITCH_STUCK";     break;
+        case FAULT_CODE_518P_SENSOR_TYPE_MISMATCH: code_str = "518P_SENSOR_TYPE_MISMATCH"; break;
         default:                                code_str = "UNKNOWN";               break;
     }
 
