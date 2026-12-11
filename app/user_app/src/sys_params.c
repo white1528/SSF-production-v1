@@ -194,6 +194,27 @@ void sys_clear_alarm(void)
 
 /* ==================== 时间管理接口 ==================== */
 
+bool sys_time_set(uint32_t year, uint32_t month, uint32_t day, uint32_t hour, uint32_t minute)
+{
+    /* 日志使用 32 位 Unix 秒数，接受可完整表示的年份。 */
+    if (year < 1970 || year > 2105 || month < 1 || month > 12 ||
+        day < 1 || day > get_days_in_month((uint16_t)year, (uint8_t)month) ||
+        hour > 23 || minute > 59) {
+        return false;
+    }
+
+    taskENTER_CRITICAL();
+    g_sys.time.year   = (uint16_t)year;
+    g_sys.time.month  = (uint8_t)month;
+    g_sys.time.day    = (uint8_t)day;
+    g_sys.time.hour   = (uint8_t)hour;
+    g_sys.time.minute = (uint8_t)minute;
+    g_sys.time.second = 0;
+    g_sys.time.synced = true;
+    taskEXIT_CRITICAL();
+    return true;
+}
+
 bool sys_time_sync_from_json(const char *json_str)
 {
     if (json_str == NULL)
@@ -204,7 +225,7 @@ bool sys_time_sync_from_json(const char *json_str)
         return false;
 
     cJSON *type = cJSON_GetObjectItem(root, "type");
-    if (type == NULL || strcmp(type->valuestring, "time_sync") != 0) {
+    if (!cJSON_IsString(type) || strcmp(type->valuestring, "time_sync") != 0) {
         cJSON_Delete(root);
         return false;
     }
@@ -221,18 +242,9 @@ bool sys_time_sync_from_json(const char *json_str)
         return false;
     }
 
-    taskENTER_CRITICAL();
-    g_sys.time.year   = (uint16_t)year->valueint;
-    g_sys.time.month  = (uint8_t)month->valueint;
-    g_sys.time.day    = (uint8_t)day->valueint;
-    g_sys.time.hour   = (uint8_t)hour->valueint;
-    g_sys.time.minute = (uint8_t)minute->valueint;
-    g_sys.time.second = 0;
-    g_sys.time.synced = true;
-    taskEXIT_CRITICAL();
-
+    bool ok = sys_time_set(year->valueint, month->valueint, day->valueint, hour->valueint, minute->valueint);
     cJSON_Delete(root);
-    return true;
+    return ok;
 }
 
 uint32_t sys_time_get_total_seconds(void)

@@ -1379,15 +1379,18 @@ static int cmd_518p(int argc, char *argv[])
 
 /* ==================== 系统时间校时命令 ==================== */
 
+static bool parse_u32_arg(const char *arg, uint32_t *out);
+
 /**
  * @brief 时间同步命令
- *        接收上位机 JSON 格式: {"type":"time_sync","year":2026,"month":4,"day":22,"hour":10,"minute":30}
+ *        无参数时查询时间，有五个参数时按年月日时分校时。
  * @param argc 参数数量
  * @param argv 参数数组
  * @return 命令执行结果
  */
 static int cmd_time_sync(int argc, char *argv[])
 {
+    static const char usage[] = "time_sync <year> <month> <day> <hour> <minute>";
     Shell *shell = shellGetCurrent();
 
     if (argc < 2)
@@ -1400,7 +1403,7 @@ static int cmd_time_sync(int argc, char *argv[])
         cJSON_AddStringToObject(root, "info", "time_sync");
         cJSON_AddStringToObject(root, "current_time", time_buf);
         cJSON_AddStringToObject(root, "synced", g_sys.time.synced ? "yes" : "no");
-        cJSON_AddStringToObject(root, "Usage", "time_sync {\"type\":\"time_sync\",\"year\":2026,\"month\":4,\"day\":22,\"hour\":10,\"minute\":30}");
+        cJSON_AddStringToObject(root, "Usage", usage);
 
         char json_buf[256];
         memset(json_buf, 0, sizeof(json_buf));
@@ -1410,8 +1413,12 @@ static int cmd_time_sync(int argc, char *argv[])
         return 0;
     }
 
-    /* 解析 JSON 字符串进行校时 */
-    bool ok = sys_time_sync_from_json(argv[1]);
+    bool legacy_json = argc == 2 && argv[1][0] == '{';
+    uint32_t year, month, day, hour, minute;
+    bool ok = legacy_json ? sys_time_sync_from_json(argv[1]) :
+        (argc == 6 && parse_u32_arg(argv[1], &year) && parse_u32_arg(argv[2], &month) &&
+         parse_u32_arg(argv[3], &day) && parse_u32_arg(argv[4], &hour) &&
+         parse_u32_arg(argv[5], &minute) && sys_time_set(year, month, day, hour, minute));
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "info", "time_sync");
@@ -1423,8 +1430,8 @@ static int cmd_time_sync(int argc, char *argv[])
         cJSON_AddStringToObject(root, "status", "ok");
         cJSON_AddStringToObject(root, "time", time_buf);
     } else {
-        cJSON_AddStringToObject(root, "error", "invalid JSON format");
-        cJSON_AddStringToObject(root, "Usage", "time_sync {\"type\":\"time_sync\",\"year\":2026,\"month\":4,\"day\":22,\"hour\":10,\"minute\":30}");
+        cJSON_AddStringToObject(root, "error", legacy_json ? "invalid JSON format" : "invalid time arguments");
+        cJSON_AddStringToObject(root, "Usage", usage);
     }
 
     char json_buf[256];

@@ -150,8 +150,11 @@ void sys_clear_alarm(void);
 
 /* ==================== 时间管理接口 ==================== */
 
+/** @brief 设置设备日期和时间，成功时秒数清零。 */
+bool sys_time_set(uint32_t year, uint32_t month, uint32_t day, uint32_t hour, uint32_t minute);
+
 /**
- * @brief 通过上位机 JSON 校时
+ * @brief 兼容旧版上位机 JSON 校时请求
  *        JSON 格式: {"type":"time_sync","year":2026,"month":4,"day":22,"hour":10,"minute":30}
  * @return true: 解析成功, false: 解析失败
  */
