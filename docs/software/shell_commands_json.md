@@ -1117,7 +1117,7 @@ tempctrl status
 
 ```json
 {
-    "type": "alarm",
+    "info": "alarm",
     "code": 1,
     "name": "518P_OFFLINE",
     "time": "2026-04-22 10:30:05",
@@ -1144,7 +1144,7 @@ tempctrl status
 
 | 字段 | 类型 | 描述 |
 |------|------|------|
-| type | string | 固定为 `"alarm"`，标识该报文为报警主动上报 |
+| info | string | 固定为 `"alarm"`，结合数字字段 `code` 识别系统主动报警 |
 | code | int | 故障码数值（0–10），与故障码列表对应 |
 | name | string | 故障名称英文标识 |
 | time | string | 故障发生时间，格式 `YYYY-MM-DD HH:MM:SS` |
@@ -1169,10 +1169,10 @@ tempctrl status
 **传感器类型不一致报警示例：**
 
 ```json
-{"type":"alarm","code":10,"name":"518P_SENSOR_TYPE_MISMATCH","time":"2026-12-09 10:30:05","message":"518P sensor type mismatch: expected 1, actual 0"}
+{"info":"alarm","code":10,"name":"518P_SENSOR_TYPE_MISMATCH","time":"2026-12-09 10:30:05","message":"518P sensor type mismatch: expected 1, actual 0"}
 ```
 
-每次因类型不一致拒绝启动，或在运行中首次检出类型不一致时，下位机分别向 Linux 通信串口（UART4）和调试串口（UART5）排队发送一次报警，帧尾为 `\r\n`。运行中停热重试期间沿用该次报警。请求响应和主动报警应按各自的 JSON 字段识别。`alarm status` 可查询 `fault_code`，排查并统一传感器类型后可用 `alarm reset` 清除报警，再发送升温命令触发重新校验。
+每次因类型不一致拒绝启动，或在运行中首次检出类型不一致时，下位机分别向 Linux 通信串口（UART4）和调试串口（UART5）排队发送一次报警，帧尾为 `\r\n`。运行中停热重试期间沿用该次报警。主动报警通过 `info="alarm"` 和数字字段 `code` 识别，`alarm status` 和 `alarm reset` 的响应通过各自的 `cmd` 字段识别。`alarm status` 可查询 `fault_code`，排查并统一传感器类型后可用 `alarm reset` 清除报警，再发送升温命令触发重新校验。
 
 **注意事项：**
 - 运行期间触发的加热联锁故障会停止加热。故障码 `10` 在启动前触发时拒绝本次启动，在运行中触发时请求停热。
@@ -1334,6 +1334,7 @@ tempctrl status
 
 | 日期 | 修订内容 |
 |------|----------|
+| 2026/12/11 | 第 15 节系统主动报警的标识字段由 `type` 更名为 `info`，值为 `"alarm"`。上位机需按 `info` 和数字字段 `code` 识别主动报警。 |
 | 2026/12/09 | 增加升温和自整定期间的 60 秒传感器类型巡检、类型不一致停热及停热待确认响应。 |
 | 2026/12/09 | 更新 518P 升温和自整定前的传感器类型校验。新增故障码 `10`、主动报警及拒绝启动响应。 |
 | 2026/12/08 | 第 17 节在炉膛升降故障主动报文中新增数字字段 `feedback_fault`，并补充故障码 1、2 的上位机显示文案。 |

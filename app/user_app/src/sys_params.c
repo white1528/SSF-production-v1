@@ -117,7 +117,7 @@ static void send_alarm_json(fault_code_t code, const char *message)
 
     cJSON *root = cJSON_CreateObject();
     if (root != NULL) {
-        cJSON_AddStringToObject(root, "type", "alarm");
+        cJSON_AddStringToObject(root, "info", "alarm");
         cJSON_AddNumberToObject(root, "code", code);
         cJSON_AddStringToObject(root, "name", code_str);
         cJSON_AddStringToObject(root, "time", time_buf);
